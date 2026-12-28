@@ -48,10 +48,17 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 4096M
           disable-animations: true
           # Each line below is run as its own command by the emulator runner.
           script: |
             timeout 120 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+            adb shell settings put global hide_error_dialogs 1 || exit $?
+            test "$(adb shell settings get global hide_error_dialogs | tr -d '\r')" = 1 && echo "hide_error_dialogs=1 (verified)"
+            launcher=com.google.android.apps.nexuslauncher; packages=$(adb shell pm list packages "$launcher") || exit $?; if echo "$packages" | grep -Fq "package:$launcher"; then echo "launcher=$launcher present; disabling"; adb shell pm disable-user --user 0 "$launcher" || exit $?; disabled=$(adb shell pm list packages -d) || exit $?; echo "$disabled" | grep -F "package:$launcher" || exit $?; echo "launcher_state=disabled-user (verified)"; else echo "launcher=$launcher absent; disable skipped"; fi
+            adb shell svc power stayon true || exit $?
+            test "$(adb shell settings get global stay_on_while_plugged_in | tr -d '\r')" = 7 && echo "stay_on_while_plugged_in=7 (verified)"
             adb shell wm size 1860x2481
             adb shell wm density 300
             adb shell wm size | grep -F 'Override size: 1860x2481'
