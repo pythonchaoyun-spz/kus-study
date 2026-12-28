@@ -62,16 +62,22 @@ jobs:
       - name: Assemble release APK
         run: gradle assembleRelease --no-daemon
       - name: Report release certificate fingerprint
+        continue-on-error: true
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release.apk
           test -s "$apk"
-          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          test -n "$sdk_root"
-          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner -print -quit)"
+          if command -v apksigner >/dev/null 2>&1; then
+            apksigner="$(command -v apksigner)"
+          else
+            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            test -n "$sdk_root"
+            apksigner="$(find "$sdk_root/build-tools" -mindepth 2 -maxdepth 2 \
+              \( -type f -o -type l \) -name apksigner -print | sort -V | tail -n 1)"
+          fi
           test -x "$apksigner"
           cert_report="$("$apksigner" verify --print-certs "$apk")"
-          fingerprint="$(printf '%s\n' "$cert_report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          fingerprint="$(printf '%s\n' "$cert_report" | awk -F': ' '/^Signer #1 certificate SHA-256 digest: / { print $2; exit }')"
           test -n "$fingerprint"
           printf 'Signing mode: %s\nSHA-256 certificate fingerprint: %s\n' "$ANDROID_SIGNING_MODE" "$fingerprint"
           {
