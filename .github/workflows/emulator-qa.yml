@@ -26,6 +26,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Fetch OpenCC dictionaries for mixed-script emulator probes
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/opencc
+          for f in TSCharacters TSPhrases; do
+            curl -fL --retry 3 -o "app/src/main/assets/opencc/$f.txt" \
+              "https://raw.githubusercontent.com/BYVoid/OpenCC/master/data/dictionary/$f.txt"
+          done
+          test -s app/src/main/assets/opencc/TSCharacters.txt
+          test -s app/src/main/assets/opencc/TSPhrases.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
