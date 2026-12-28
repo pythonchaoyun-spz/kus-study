@@ -1,0 +1,19 @@
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+# Fetched at build time by GitHub Actions (see .github/workflows/build-apk.yml)
+app/src/main/assets/fonts/*.otf
+app/src/main/assets/fonts/*.ttf
+app/src/main/assets/opencc/*.txt
+# Generated at build time from app/icon-b64/*.b64 (see decodeLauncherIcon)
+app/src/main/res/mipmap-*/ic_launcher.png
+# Never commit signing material.
+*.p12
+*.jks
+*.keystore
+*.p12.b64
+*.keystore.b64

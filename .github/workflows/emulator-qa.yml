@@ -1,0 +1,192 @@
+name: Emulator QA
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run instrumented tests on native-size emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          # Each line below is run as its own command by the emulator runner.
+          script: |
+            timeout 120 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+            adb shell wm size 1860x2481
+            adb shell wm density 300
+            adb shell wm size | grep -F 'Override size: 1860x2481'
+            adb shell wm density | grep -F 'Override density: 300'
+            adb shell input keyevent 82
+            gradle connectedDebugAndroidTest
+      # Every source @Test must have an executed, passing JUnit testcase.
+      - name: Instrumented test pass-count gate
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import collections, glob, re, sys
+          import xml.etree.ElementTree as ET
+          SRC = "app/src/androidTest"
+          RES = "app/build/outputs/androidTest-results"
+          def strip_comments(text):
+              text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+              return re.sub(r"//[^\n]*", "", text)
+          expected = collections.Counter()
+          for path in glob.glob(SRC + "/**/*.kt", recursive=True) + glob.glob(SRC + "/**/*.java", recursive=True):
+              text = strip_comments(open(path, encoding="utf-8").read())
+              package = re.search(r"^\s*package\s+([\w.]+)", text, re.M)
+              package = package.group(1) if package else ""
+              classes = [(match.start(), match.group(1)) for match in re.finditer(r"\bclass\s+(\w+)", text)]
+              for match in re.finditer(r"@Test\b", text):
+                  owners = [name for position, name in classes if position < match.start()]
+                  if not owners:
+                      print("ERROR: @Test outside any class in " + path)
+                      sys.exit(1)
+                  name = (package + "." if package else "") + owners[-1]
+                  expected[name] += 1
+          files = sorted(glob.glob(RES + "/**/TEST-*.xml", recursive=True))
+          if not files:
+              print("ERROR: no JUnit XML under " + RES)
+              sys.exit(1)
+          cases = {}
+          suite = collections.Counter()
+          for path in files:
+              root = ET.parse(path).getroot()
+              suites = [root] if root.tag == "testsuite" else root.iter("testsuite")
+              for item in suites:
+                  for key in ("tests", "failures", "errors", "skipped"):
+                      suite[key] += int(item.get(key, 0) or 0)
+              for case in root.iter("testcase"):
+                  children = {child.tag for child in case}
+                  status = "skipped" if "skipped" in children else "fail" if children & {"failure", "error"} else "pass"
+                  cases[(case.get("classname"), case.get("name"))] = status
+          passed = collections.Counter(name for (name, _), status in cases.items() if status == "pass")
+          executed = sum(status != "skipped" for status in cases.values())
+          total_expected = sum(expected.values())
+          print("JUnit suites: %d | tests=%d failures=%d errors=%d skipped=%d" %
+                (len(files), suite["tests"], suite["failures"], suite["errors"], suite["skipped"]))
+          print("source @Test=%d | executed=%d | passed=%d" % (total_expected, executed, sum(passed.values())))
+          errors = []
+          if executed != total_expected:
+              errors.append("executed %d of %d declared @Test cases" % (executed, total_expected))
+          if sum(passed.values()) != total_expected:
+              errors.append("passed %d of %d declared @Test cases" % (sum(passed.values()), total_expected))
+          if suite["failures"] or suite["errors"] or suite["skipped"]:
+              errors.append("JUnit totals contain failures, errors, or skipped tests")
+          for class_name in sorted(expected):
+              got = passed.get(class_name, 0)
+              print("  %-55s source=%-3d passed=%d" % (class_name, expected[class_name], got))
+              if got != expected[class_name]:
+                  errors.append("%s passed %d of %d" % (class_name, got, expected[class_name]))
+          if errors:
+              print("INSTRUMENTED TEST GATE FAILED:\n  - " + "\n  - ".join(errors))
+              sys.exit(1)
+          print("instrumented test pass-count gate OK")
+          PY
+      - name: Native viewport and screenshot gate
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import math, os, struct, sys
+          screenshot = "app/build/outputs/androidTest-results/qa-artifacts/screenshots/seeded-home.png"
+          report = "app/build/outputs/androidTest-results/qa-artifacts/screenshots/seeded-home-window.txt"
+          errors = []
+          if not os.path.isfile(screenshot):
+              errors.append("missing seeded-home PNG: " + screenshot)
+          else:
+              with open(screenshot, "rb") as source:
+                  header = source.read(24)
+              if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+                  errors.append("seeded-home capture is not a valid PNG")
+              else:
+                  width, height = struct.unpack(">II", header[16:24])
+                  print("captured PNG dimensions: %dx%d" % (width, height))
+                  if (width, height) != (1860, 2481):
+                      errors.append("captured PNG must be 1860x2481; got %dx%d" % (width, height))
+          if not os.path.isfile(report):
+              errors.append("missing seeded-home viewport report: " + report)
+          else:
+              values = {}
+              for line in open(report, encoding="utf-8"):
+                  if "=" in line:
+                      key, value = line.rstrip("\n").split("=", 1)
+                      values[key] = value
+              for key in ("display_real_px", "window_bounds_px", "screenshot_png_px"):
+                  if values.get(key) != "1860x2481":
+                      errors.append("%s must be 1860x2481; got %r" % (key, values.get(key)))
+              for key in ("density_dpi", "resource_density_dpi"):
+                  if values.get(key) != "300":
+                      errors.append("%s must be 300; got %r" % (key, values.get(key)))
+              for key in ("density", "resource_density"):
+                  try:
+                      actual = float(values[key])
+                      if not math.isclose(actual, 1.875, abs_tol=0.001):
+                          errors.append("%s must be 1.875; got %s" % (key, values[key]))
+                  except (KeyError, ValueError):
+                      errors.append("missing/invalid %s" % key)
+              for key, expected in (("window_bounds_dp", (992.0, 1323.2)),):
+                  try:
+                      actual = tuple(float(part) for part in values[key].split("x"))
+                      if len(actual) != 2 or any(abs(a - e) > 0.1 for a, e in zip(actual, expected)):
+                          errors.append("%s must be approximately %sx%s; got %r" % (key, expected[0], expected[1], actual))
+                  except (KeyError, ValueError):
+                      errors.append("missing/invalid %s" % key)
+              try:
+                  config = tuple(float(part) for part in values["configuration_screen_dp"].split("x"))
+                  bars = tuple(int(part) for part in values["system_bars_insets_px"].split(","))
+                  if len(config) != 2 or len(bars) != 4:
+                      errors.append("configuration screen size or system-bar insets have invalid dimensions")
+                  else:
+                      expected_config = ((1860 - bars[0] - bars[2]) / 1.875,
+                                         (2481 - bars[1] - bars[3]) / 1.875)
+                      if any(abs(actual - expected) > 1.0 for actual, expected in zip(config, expected_config)):
+                          errors.append("configuration_screen_dp must match the window minus system-bar insets; got %r, expected about %r" % (config, expected_config))
+              except (KeyError, ValueError):
+                  errors.append("missing/invalid configuration_screen_dp or system_bars_insets_px")
+              for key in ("viewport_equivalent", "header_overlay", "protagonist_row", "shelf_rows_titles_only", "shelf_authors_absent", "shelf_cover_heights_match", "bottom_gap"):
+                  if values.get(key) not in ("true", "PASS"):
+                      errors.append("%s gate failed: %r" % (key, values.get(key)))
+          if errors:
+              print("NATIVE SCREENSHOT GATE FAILED:\n  - " + "\n  - ".join(errors))
+              sys.exit(1)
+          print("native screenshot gate OK: 1860x2481 px, 300dpi / 1.875 density, 992x1323.2dp")
+          PY
+      - name: Upload seeded-home screenshot and QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kus-study-emulator-qa-${{ github.run_number }}
+          path: |
+            app/build/outputs/androidTest-results/qa-artifacts/**
+            app/build/outputs/androidTest-results/connected/**
+          if-no-files-found: warn
+          retention-days: 30

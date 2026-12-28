@@ -1,0 +1,89 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Fetch fonts and OpenCC dictionaries
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/fonts app/src/main/assets/opencc
+          curl -fL --retry 3 -o app/src/main/assets/fonts/NotoSerifCJKtc-Regular.otf \
+            https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/SubsetOTF/TC/NotoSerifTC-Regular.otf
+          curl -fL --retry 3 -o /tmp/Fonts_Kai.zip \
+            https://www.cns11643.gov.tw/opendata/Fonts_Kai.zip
+          unzip -o -j /tmp/Fonts_Kai.zip '*/TW-Kai-98_1.ttf' 'TW-Kai-98_1.ttf' \
+            -d app/src/main/assets/fonts/ || \
+          unzip -o -j /tmp/Fonts_Kai.zip '*TW-Kai-98_1.ttf' \
+            -d app/src/main/assets/fonts/
+          for f in STCharacters STPhrases TSCharacters TSPhrases; do
+            curl -fL --retry 3 -o "app/src/main/assets/opencc/$f.txt" \
+              "https://raw.githubusercontent.com/BYVoid/OpenCC/master/data/dictionary/$f.txt"
+          done
+          test -s app/src/main/assets/fonts/NotoSerifCJKtc-Regular.otf
+          test -s app/src/main/assets/fonts/TW-Kai-98_1.ttf
+          test -s app/src/main/assets/opencc/STPhrases.txt
+      - name: Configure optional continuity signing
+        env:
+          ANDROID_SIGNING_KEY_B64: ${{ secrets.ANDROID_SIGNING_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_SIGNING_KEY_B64:-}" ]; then
+            key="$RUNNER_TEMP/kus-study-signing.p12"
+            printf '%s' "$ANDROID_SIGNING_KEY_B64" | base64 --decode > "$key"
+            chmod 600 "$key"
+            echo "ANDROID_KEYSTORE_PATH=$key" >> "$GITHUB_ENV"
+            echo "ANDROID_SIGNING_MODE=continuity" >> "$GITHUB_ENV"
+            echo "Continuity signing is configured for this build."
+          else
+            echo "ANDROID_SIGNING_MODE=ephemeral-debug" >> "$GITHUB_ENV"
+            echo "No continuity signing key is configured; using this runner's ephemeral debug key."
+          fi
+      - name: Assemble release APK
+        run: gradle assembleRelease --no-daemon
+      - name: Report release certificate fingerprint
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk_root"
+          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner -print -quit)"
+          test -x "$apksigner"
+          cert_report="$("$apksigner" verify --print-certs "$apk")"
+          fingerprint="$(printf '%s\n' "$cert_report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          test -n "$fingerprint"
+          printf 'Signing mode: %s\nSHA-256 certificate fingerprint: %s\n' "$ANDROID_SIGNING_MODE" "$fingerprint"
+          {
+            echo '### Release APK'
+            echo
+            echo "- Signing mode: \`$ANDROID_SIGNING_MODE\`"
+            echo "- SHA-256 certificate fingerprint: \`$fingerprint\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kus-study-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
