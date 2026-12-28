@@ -37,6 +37,7 @@ class BugAuditTest : QaTestBase() {
         rule.runOnIdle { vm.openBook(item) }
         rule.waitUntil(60_000L) { vm.info?.title == item.title && vm.pageLoad?.token != oldToken }
         awaitReaderJs()
+        Qa.awaitAppForeground()
         return vm
     }
 
@@ -114,9 +115,9 @@ class BugAuditTest : QaTestBase() {
     }
 
     @Test
-    fun b1_mixedScriptSearchOffsetAndResizeRelayout() {
+    fun b1_simplifiedSearchAgainstTraditionalTextAndResizeRelayout() {
         val vm = openAuditBook("b1")
-        val query = "两个小傢伙"
+        val query = "两个小家伙"
         rule.runOnIdle { vm.searchBook(query) }
         rule.waitUntil(30_000L) { !vm.searching }
         val result = vm.searchResults.firstOrNull()
@@ -160,6 +161,9 @@ class BugAuditTest : QaTestBase() {
         val expectedNorm = visible.optInt("targetNormOffset", -1)
         val boxed = finalHighlight.optString("text", "")
         val initialBoxed = p0.optString("boxed", "")
+        val offsetAligned = expectedNorm >= 0 && hit.normOffset == expectedNorm
+        val targetHighlightedBefore = initialHighlight.optString("text", "").contains("兩個小傢伙")
+        val targetHighlightedAfter = boxed.contains("兩個小傢伙")
         val page = final.optInt("page", -1)
         val total = final.optInt("total", -1)
         val offsetDelta = hit.normOffset - expectedNorm
@@ -173,6 +177,9 @@ class BugAuditTest : QaTestBase() {
             put("highlightEvidenceValid", highlightEvidenceValid)
             if (!highlightEvidenceValid) put("validityNote", "A non-empty actual highlight range was unavailable before or after resize")
             put("query", query)
+            put("offsetAligned", offsetAligned)
+            put("targetHighlightedBeforeResize", targetHighlightedBefore)
+            put("targetHighlightedAfterResize", targetHighlightedAfter)
             put("searchResult", JSONObject().apply {
                 put("preview", hit.preview); put("matchLength", hit.matchLength); put("normOffset", hit.normOffset)
             })
@@ -190,6 +197,11 @@ class BugAuditTest : QaTestBase() {
                 put("highlight", finalHighlight)
             })
         })
+        assertTrue("visible search target offset was unavailable", expectedNorm >= 0)
+        assertEquals("search hit offset must match the reader's visible text offset", expectedNorm, hit.normOffset)
+        assertTrue("search target was not highlighted before resize: ${initialHighlight.optString("text")}", targetHighlightedBefore)
+        assertTrue("search target was not highlighted after resize: $boxed", targetHighlightedAfter)
+        assertTrue("B1 wrong-offset/relayout behavior is still reproduced", !reproduced)
     }
 
     @Test

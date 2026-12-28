@@ -839,10 +839,14 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
                 val processed = cjk.process(doc0, isVertical(inf), settings.chineseMode, settings.useBookCss)
                 val frag = org.jsoup.Jsoup.parseBodyFragment(processed.bodyHtml)
                 frag.select("script, style, [role=doc-footnotes], [role=doc-endnotes], [role=doc-footnote]").remove()
+                val hiddenEpubNoteTypes = setOf("footnote", "footnotes", "endnotes")
+                val epubTypeSeparators = Regex("\\s+")
                 frag.allElements.filter { el ->
+                    val hiddenByEpubType = el.attr("epub:type").split(epubTypeSeparators)
+                        .any { it.lowercase() in hiddenEpubNoteTypes }
                     val cls = (el.className() + " " + el.id()).lowercase()
-                    el.normalName() in setOf("section","aside","div","ol","ul") &&
-                        (cls.contains("footnote") || cls.contains("endnote"))
+                    hiddenByEpubType || (el.normalName() in setOf("section","aside","div","ol","ul") &&
+                        (cls.contains("footnote") || cls.contains("endnote")))
                 }.forEach { it.remove() }
                 val sb = StringBuilder()
                 org.jsoup.select.NodeTraversor.traverse(object : org.jsoup.select.NodeVisitor {
