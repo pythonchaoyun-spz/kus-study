@@ -20,6 +20,7 @@ internal fun ShelfGrid(
     modifier: Modifier,
     tile: @Composable (LibraryItem, Modifier) -> Unit
 ) {
+    if (items.isEmpty()) return
     val pageItems = items.take(GRID_PAGE_SIZE)
     var itemIndex = 0
 

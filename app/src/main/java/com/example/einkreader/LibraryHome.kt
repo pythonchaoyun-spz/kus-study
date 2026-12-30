@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,13 +58,12 @@ private const val TOAST_DURATION_MS = 2500L
 private val HeaderTitleFontSize = 32.sp
 private val DateLineFontSize = 24.sp
 private val BodyFontSize = 22.sp
-private const val CONTINUE_COVER_TITLE_SP = 12
+private val LrcHeroHeight = 312.dp
 
 private const val INITIAL_PAGE = 0
 private const val SINGLE_PAGE_COUNT = 1
 
 private const val TITLE_HOME = "首頁"
-private const val SETTINGS_CONTENT_DESCRIPTION = "設定"
 private const val IMPORT_EPUB_LABEL = "匯入 EPUB"
 private const val SCAN_BOOKS_LABEL = "掃描 Books"
 private const val BUSY_TEXT = "處理中…"
@@ -86,9 +83,6 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
     ) { it?.let(vm::scanFolder) }
 
     var deleteTarget by remember { mutableStateOf<LibraryItem?>(null) }
-    var showStats by remember { mutableStateOf(false) }
-    // A side is chosen once for this landing-screen entry and survives recomposition/process restore.
-    val ginnyOnLeft by rememberSaveable { mutableStateOf(kotlin.random.Random.nextBoolean()) }
 
     LaunchedEffect(Unit) { vm.refreshStats() }
     LaunchedEffect(vm.messageToken) {
@@ -104,6 +98,7 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
     var requestedPage by rememberSaveable(query, vm.sortMode) { mutableIntStateOf(INITIAL_PAGE) }
     val page = clampPage(requestedPage, shelf.size)
     val totalPages = pageCount(shelf.size)
+    LaunchedEffect(vm.shelfResetToken) { requestedPage = INITIAL_PAGE }
 
     Box(
         modifier = Modifier.fillMaxSize().background(Paper),
@@ -123,10 +118,6 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
                     fontSize = HeaderTitleFontSize,
                     fontWeight = FontWeight.Bold,
                 )
-                EinkIconButton(
-                    icon = Icons.Outlined.Settings,
-                    contentDescription = SETTINGS_CONTENT_DESCRIPTION,
-                ) { vm.showGlobalSettings = true }
                 EinkButton(text = IMPORT_EPUB_LABEL) {
                     pickBooks.launch(arrayOf(EPUB_MIME_TYPE, OCTET_STREAM_MIME_TYPE))
                 }
@@ -171,27 +162,14 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
             // Locked minimum breathing room above the protagonist row.
             Spacer(Modifier.height(ContentSpacing))
 
-            if (current != null) {
-                ContinueRow(
-                    cover = { coverModifier ->
-                        TileCover(
-                            vm = vm,
-                            book = current,
-                            modifier = coverModifier,
-                            titleSizeSp = CONTINUE_COVER_TITLE_SP,
-                        )
-                    },
-                    nudge = { nudgeModifier ->
-                        GinnyPortrait(vm = vm, modifier = nudgeModifier)
-                    },
-                    onOpen = { vm.openBook(current) },
-                    onNudgeClick = { showStats = true },
-                    ginnyOnLeft = ginnyOnLeft,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                // Locked minimum breathing room below the protagonist row.
-                Spacer(Modifier.height(ContentSpacing))
-            }
+            LrcHomeHero(
+                vm = vm,
+                book = current,
+                lrc = vm.lastLrc,
+                onOpenBook = { current?.let(vm::openBook) },
+                modifier = Modifier.fillMaxWidth().height(LrcHeroHeight),
+            )
+            Spacer(Modifier.height(ContentSpacing))
 
             if (vm.library.isEmpty()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -237,8 +215,6 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
                 onCancel = { deleteTarget = null },
             )
         }
-
-        if (showStats) StatsDialog(vm = vm, onDismiss = { showStats = false })
 
         vm.message?.let { message ->
             Box(

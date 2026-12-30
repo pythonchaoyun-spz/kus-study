@@ -152,12 +152,25 @@ fun EinkReaderScreen(vm: ReaderViewModel) {
             }
         }
 
-        Box(Modifier.align(Alignment.TopEnd).padding(end=12.dp).size(width=EinkIconDefaults.MinTouchTarget,height=64.dp)
-            .clickable(interactionSource=NoSource,indication=null){vm.toggleBookmark()},contentAlignment=Alignment.TopCenter){
-            Icon(if(vm.isBookmarkedHere()) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,"書籤",Modifier.size(EinkIconDefaults.GlyphSize),tint=Ink) }
         val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
         LaunchedEffect(vm.tts.active) { if(vm.tts.active) activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-        if (vm.showBars) TopBar(vm, Modifier.align(Alignment.TopCenter))
+        if (vm.showBars) {
+            ReaderToolbar(
+                isVertical = vm.verticalNow,
+                modifier = Modifier.align(Alignment.TopCenter),
+                onAction = { action ->
+                    vm.showBars = false
+                    when (action) {
+                        ToolbarAction.SHELF -> vm.closeBook()
+                        ToolbarAction.TOC -> vm.showToc = true
+                        ToolbarAction.BOOKMARKS -> { vm.loadBookmarks(); vm.showBookmarks = true }
+                        ToolbarAction.DIRECTION -> vm.cycleDirection()
+                        ToolbarAction.SEARCH -> { vm.stopTts(); vm.showSearch = true }
+                        ToolbarAction.SETTINGS -> vm.showSettings = true
+                    }
+                },
+            )
+        }
         if (vm.tts.active) TtsBar(vm, Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp))
         vm.footnote?.let { FootnotePopover(vm, it, Modifier.fillMaxSize()) }
         vm.dictPopup?.let { DictPopover(vm, it, Modifier.fillMaxSize()) }

@@ -20,6 +20,9 @@ internal object SeededHomeFixture {
     private const val COVER_PREFIX = "qa-seeded-home-v1-"
     private const val COVER_WIDTH = 600
     private const val COVER_HEIGHT = 900
+    private const val LRC_TITLE_KEY = "lrc_title"
+    private const val LRC_CONTENT_KEY = "lrc_content"
+    internal const val HOME_LRC_STATUS = "上次讀到這裡。"
 
     internal enum class CoverLayout { VERTICAL, BAND, FRAMED, RIBBON }
 
@@ -98,8 +101,12 @@ internal object SeededHomeFixture {
                 )
             }
 
-            // Avoid a first-run cover-policy import pass while the UI is rendering these known covers.
-            prefs.edit().putBoolean(PREF_COVER_POLICY_DONE, true).commit()
+            // Avoid import work and seed the LRC status shown by the home hero.
+            check(prefs.edit()
+                .putBoolean(PREF_COVER_POLICY_DONE, true)
+                .putString(LRC_TITLE_KEY, HOME_LRC_STATUS)
+                .putString(LRC_CONTENT_KEY, "")
+                .commit()) { "Could not seed the home LRC status" }
             runBlocking {
                 store.setSortMode("recent")
                 store.updateLibrary { items }
