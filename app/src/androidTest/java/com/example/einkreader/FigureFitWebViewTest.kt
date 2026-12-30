@@ -170,17 +170,22 @@ class FigureFitWebViewTest : QaTestBase() {
           ];
           var longCaption=Array(90).join('完整 caption 保留測試文字，沒有裁切。')+' COMPLETE END.';
           specs[2].caption=longCaption;
-          function options(spec,w,h){return {pageAxis:spec.axis,columnGap:spec.vertical&&spec.axis==='x'?0:20,pageLeft:0,pageTop:0,pageRight:w};}
+          function options(spec,w,h){
+            var bounds=document.body.getBoundingClientRect();
+            return {pageAxis:spec.axis,columnGap:spec.vertical&&spec.axis==='x'?0:20,
+              pageLeft:spec.vertical?bounds.right-w:bounds.left,pageTop:bounds.top,
+              pageRight:spec.vertical?bounds.right:bounds.left+w};
+          }
           function pageColumn(rect,vertical,axis,gap){
-            var cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;
+            var cx=rect.left+rect.width/2,cy=rect.top+rect.height/2,pageRight=document.body.getBoundingClientRect().right;
             if(!vertical)return Math.floor((cx+gap/2)/(360+gap));
-            if(axis==='x')return Math.floor((360-cx+gap/2)/(360+gap));
+            if(axis==='x')return Math.floor((pageRight-cx+gap/2)/(360+gap));
             return Math.floor((cy+gap/2)/(600+gap));
           }
           function insidePage(rect,vertical,axis,gap,el){
-            var k=pageColumn(rect,vertical,axis,gap),l;
+            var k=pageColumn(rect,vertical,axis,gap),l,pageRight=document.body.getBoundingClientRect().right;
             if(!vertical){var x=k*(360+gap);l={s:rect.top,e:rect.bottom,a:rect.left-x,b:rect.right-x};}
-            else{var right=360-(axis==='x'?k*(360+gap):0),top=axis==='y'?k*(600+gap):0;l={s:right-rect.right,e:right-rect.left,a:rect.top-top,b:rect.bottom-top};}
+            else{var right=pageRight-(axis==='x'?k*(360+gap):0),top=axis==='y'?k*(600+gap):0;l={s:right-rect.right,e:right-rect.left,a:rect.top-top,b:rect.bottom-top};}
             if(l.s < -2||l.e > (vertical?360:600)+2||l.a < -2||l.b > (vertical?600:360)+2)return false;
             for(;el&&el!==document.body;el=el.parentElement){var style=getComputedStyle(el);if(style.overflowX==='visible'&&style.overflowY==='visible')continue;var box=el.getBoundingClientRect();if(rect.top<box.top-2||rect.bottom>box.bottom+2||rect.left<box.left-2||rect.right>box.right+2)return false;}
             return true;
@@ -240,7 +245,10 @@ class FigureFitWebViewTest : QaTestBase() {
               if(images.some(function(image){return !image.complete||!image.naturalWidth;})){setTimeout(waitImages,10);return;}
               var figures=Array.prototype.slice.call(document.querySelectorAll('figure'));
               var originals=figures.map(function(figure){var cap=figure.querySelector('figcaption');return {text:cap?cap.textContent:'',font:cap?getComputedStyle(cap).fontSize:''};});
-              var report=fitFigures(document,360,600,{pageAxis:'x',columnGap:vertical?0:20,pageLeft:0,pageTop:0,pageRight:360});
+              var bounds=document.body.getBoundingClientRect();
+              var report=fitFigures(document,360,600,{pageAxis:'x',columnGap:vertical?0:20,
+                pageLeft:vertical?bounds.right-360:bounds.left,pageTop:bounds.top,
+                pageRight:vertical?bounds.right:bounds.left+360});
               var captionsComplete=figures.length===2&&figures.every(function(figure,i){var cap=figure.querySelector('figcaption');return cap&&cap.textContent===originals[i].text&&getComputedStyle(cap).fontSize===originals[i].font&&/END\.$/.test(cap.textContent.trim());});
               var noCut=figures.length===2&&figures.every(function(figure){var cap=figure.querySelector('figcaption');return cap&&textRects(cap).every(function(rect){return rect&&insidePage(rect,vertical,'x',vertical?0:20,cap);});});
               var notDeformed=images.length===2&&images.every(function(image){var rect=image.getBoundingClientRect(),ratio=image.naturalWidth/image.naturalHeight,fit=getComputedStyle(image).objectFit,shape=fit==='contain'||(fit!=='cover'&&Math.abs(rect.width-rect.height*ratio)<=Math.max(1.5,rect.width*.02));return shape&&insidePage(rect,vertical,'x',vertical?0:20,image.parentElement);});

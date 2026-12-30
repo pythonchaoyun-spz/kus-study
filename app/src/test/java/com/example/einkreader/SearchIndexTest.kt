@@ -41,7 +41,7 @@ class SearchIndexTest {
             query = "两个小家伙",
             chapterTexts = listOf(traditional),
             titleForChapter = { "第一章" },
-            simplify = { text -> text.replace("兩", "两").replace("傢", "家") },
+            simplify = { text -> text.replace("兩", "两").replace("個", "个").replace("傢", "家") },
         )
 
         assertEquals(1, hits.size)
