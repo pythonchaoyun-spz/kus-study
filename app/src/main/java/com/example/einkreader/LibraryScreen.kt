@@ -105,13 +105,12 @@ fun LibraryScreen(vm: ReaderViewModel) {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if(tab=="home")"首頁" else "書庫", Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Ink)
-                EinkIconButton(Icons.Outlined.Settings,"設定") { vm.showGlobalSettings=true }
                 Spacer(Modifier.width(12.dp))
                 EinkButton("匯入 EPUB") { pickBooks.launch(arrayOf("application/epub+zip", "application/octet-stream")) }
                 Spacer(Modifier.width(12.dp))
                 EinkButton("掃描 Books") { pickTree.launch(null) }
             }
-                        if (vm.busy) Text("處理中…", color = Ink, modifier = Modifier.padding(top = 8.dp), fontSize = 22.sp)
+            if (vm.busy) Text("處理中…", color = Ink, modifier = Modifier.padding(top = 8.dp), fontSize = 22.sp)
             // Whole-book role analysis progress (import / folder scan /
             // backfill run in background; shelf stays usable meanwhile).
             vm.roleProgress?.let { rp ->
@@ -348,14 +347,21 @@ private fun HomeHero(vm: ReaderViewModel, b: LibraryItem, height: Dp) {
 @Composable
 internal fun GinnyPortrait(vm: ReaderViewModel, modifier: Modifier) {
     val met = vm.todayMinutes >= DAILY_GOAL_MINUTES
-    if (met) {
-        val bmp = remember { runCatching {
-            val bytes = android.util.Base64.decode(GinnyHome.png, android.util.Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull() }
-        if (bmp != null) Image(bmp, null, modifier, contentScale = ContentScale.Fit)
-    } else {
-        val cheer = remember { b64Bitmap(listOf(Build80Assets.cheer1,Build80Assets.cheer2).random()) }
-        Image(cheer.asImageBitmap(), null, modifier, contentScale = ContentScale.Fit)
+    var pose by remember(met) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val poseCount = if (met) 3 else 2
+    val bitmap = remember(met, pose) {
+        runCatching {
+            val source = when {
+                met && pose == 0 -> GinnyHome.png
+                met -> listOf(Build80Assets.cheer1, Build80Assets.cheer2)[(pose - 1) % 2]
+                else -> listOf(Build80Assets.cheer1, Build80Assets.cheer2)[pose % 2]
+            }
+            val bytes = android.util.Base64.decode(source, android.util.Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    bitmap?.let {
+        Image(it, null, modifier.clickable { pose = (pose + 1) % poseCount }, contentScale = ContentScale.Fit)
     }
 }
 

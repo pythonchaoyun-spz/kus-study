@@ -3,7 +3,6 @@ package com.example.einkreader
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,7 +22,6 @@ import androidx.compose.ui.unit.sp
 private val MinTapTarget = 56.dp
 private val ShelfCoverHeight = 205.dp
 private const val TITLE_TEXT_SP = 22
-private const val NEW_TEXT_SP = 16
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -35,7 +33,6 @@ internal fun BookTile(
     onLongPress: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val unread = ReaderRules.isUnreadBook(book.lastOpenedAt)
 
     Column(
         modifier = modifier.sizeIn(minWidth = MinTapTarget, minHeight = MinTapTarget)
@@ -55,11 +52,10 @@ internal fun BookTile(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = middleEllipsis(book.title, if (unread) 8 else 10),
+                text = middleEllipsis(book.title, 10),
                 modifier = Modifier.weight(1f),
                 color = Ink,
                 fontSize = TITLE_TEXT_SP.sp,
@@ -67,9 +63,6 @@ internal fun BookTile(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )
-            if (unread) {
-                Text("NEW", color = Ink, fontSize = NEW_TEXT_SP.sp, fontWeight = FontWeight.Bold)
-            }
         }
     }
 }

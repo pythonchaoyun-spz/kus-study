@@ -35,6 +35,10 @@ const val PREF_COVER_POLICY_DONE = "cover_policy_v2_done"
 /** Exclusive page-span end meaning "to the end of the chapter text". JS reads the same value. */
 const val PAGE_OFFSET_END = Int.MAX_VALUE
 
+private const val LRC_TITLE_KEY = "lrc_title"
+private const val LRC_CONTENT_KEY = "lrc_content"
+private const val LRC_STATUS_SENTENCE = "上次讀到這裡。"
+
 /** Sentinel: bookmark has no page index (text pages are identified by offset span alone). */
 const val BOOKMARK_NO_PAGE = -1
 
@@ -75,6 +79,8 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
 
     var settings by mutableStateOf(ReaderSettings()); private set
     var library by mutableStateOf<List<LibraryItem>>(emptyList()); private set
+    var lastLrc by mutableStateOf(buildLrc(null, LRC_STATUS_SENTENCE)); private set
+    var shelfResetToken by mutableIntStateOf(0); private set
     var info by mutableStateOf<BookInfo?>(null); private set
     var chapter by mutableIntStateOf(0); private set
     var page by mutableIntStateOf(0); private set
@@ -213,7 +219,6 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
     var showDebug by mutableStateOf(false)
     var showBookmarks by mutableStateOf(false)
     var sortMode by mutableStateOf("recent")
-    var showGlobalSettings by mutableStateOf(false)
     var showJumpPage by mutableStateOf(false)
     var footerHeading by mutableStateOf("")
     fun middleEllipsis(t:String,max:Int=24)=if(t.length<=max)t else t.take(max/2)+"…"+t.takeLast(max/2-1)
@@ -235,6 +240,61 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
     private var sessionStart=0L; private var sessionTriggered=false; private var eyeMinutes=0
     /** Oldest -> newest (today last): whether each of the last [STREAK_DISPLAY_DAYS] days reached [DAILY_GOAL_MINUTES]. */
     var recentDaysMet by mutableStateOf<List<Boolean>>(emptyList())
+    private fun loadLastLrc() {
+        val title = prefs.getString(LRC_TITLE_KEY, "").orEmpty()
+        val content = prefs.getString(LRC_CONTENT_KEY, "").orEmpty()
+        lastLrc = if (title.isBlank() && content.isBlank()) buildLrc(null, LRC_STATUS_SENTENCE)
+            else Lrc(title, content)
+    }
+
+    private fun saveLastLrc(finished: Boolean = false) {
+        val session = if (info == null) null else LastSession(
+            usedTts = !lastTtsSentence.isNullOrBlank(),
+            lastTtsSentence = lastTtsSentence,
+            chapterHtml = lrcChapterHtml,
+            tocTitle = lrcTocTitle,
+            finished = finished,
+        )
+        lastLrc = buildLrc(session, LRC_STATUS_SENTENCE)
+        prefs.edit().putString(LRC_TITLE_KEY, lastLrc.title)
+            .putString(LRC_CONTENT_KEY, lastLrc.content).apply()
+    }
+
+    private fun loadLrcChapter(index: Int) {
+        val openedBook = book ?: return
+        val openedInfo = info ?: return
+        val bookId = item?.id ?: return
+        val path = openedInfo.spine.getOrNull(index) ?: return
+        val title = openedInfo.toc.lastOrNull { it.spineIndex <= index }?.title
+        viewModelScope.launch(Dispatchers.IO) {
+            val html = runCatching { openedBook.readText(path) }.getOrNull()
+            withContext(Dispatchers.Main) {
+                if (book === openedBook && item?.id == bookId && chapter == index) {
+                    lrcChapterHtml = html
+                    lrcTocTitle = title
+                    val lrc = buildLrc(
+                        LastSession(!lastTtsSentence.isNullOrBlank(), lastTtsSentence, html, title, finished = false),
+                        LRC_STATUS_SENTENCE,
+                    )
+                    lastLrc = lrc
+                    prefs.edit().putString(LRC_TITLE_KEY, lrc.title)
+                        .putString(LRC_CONTENT_KEY, lrc.content).apply()
+                }
+            }
+        }
+    }
+
+    private fun captureLastTtsSentence(start: Int, end: Int) {
+        val text = ttsChapterText
+        val from = start.coerceIn(0, text.length)
+        val to = end.coerceIn(from, text.length)
+        val sentence = text.substring(from, to).trim()
+        if (sentence.isNotEmpty()) {
+            lastTtsSentence = sentence
+            if (lrcChapterHtml != null) saveLastLrc()
+        }
+    }
+
     fun refreshStats(){val today=java.time.LocalDate.now();todayMinutes=prefs.getInt("min_$today",0)
       var d=today;var n=0;while(prefs.getInt("min_$d",0)>=DAILY_GOAL_MINUTES){n++;d=d.minusDays(1)};streakDays=n
       recentDaysMet=(STREAK_DISPLAY_DAYS-1 downTo 0).map{prefs.getInt("min_${today.minusDays(it.toLong())}",0)>=DAILY_GOAL_MINUTES}}
@@ -312,6 +372,9 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
     private var lastHlEnd = -1
     private var hlToken = 0
     private var ttsChapterText = ""
+    private var lastTtsSentence: String? = null
+    private var lrcChapterHtml: String? = null
+    private var lrcTocTitle: String? = null
     // Long-press during narration pauses playback while the menu is open
     // (Ku); true only if it was actually speaking, so cancel resumes the
     // original segment but a manually-paused session stays paused.
@@ -370,17 +433,14 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         .build()
 
-    private var settingsLoaded = false
-    /** Library-level defaults (last value saved while no book is open). A book without its own
-     *  saved settings starts from these; they are never overwritten by a book's own changes. */
-    private var globalSettings = ReaderSettings()
     private val backfillTried = HashSet<String>()
 
     init {
+        loadLastLrc()
         // Manual voice picks persist immediately (Ku: 石破天雲夏 /
         // narrator 曉曉 must survive cover-close and reopen).
         tts.onCharacterUpdated = { c -> persistCharacter(c) }
-        viewModelScope.launch { store.sortMode.collect{sortMode=it}; store.settings.collect { globalSettings = it; if (!settingsLoaded) { settings = it; settingsLoaded = true; tts.userRate = it.ttsRate } } }
+        viewModelScope.launch { store.sortMode.collect { sortMode = it } }
         viewModelScope.launch {
             store.library.collect { items ->
                 library = items
@@ -418,6 +478,7 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         // 朗讀翻頁不要回頭). The ⏮ button explicitly re-arms one backward
         // jump via allowTtsBackward().
         tts.onHighlight = { s, e ->
+            captureLastTtsSentence(s, e)
             if (ttsAllowBackward) {
                 // Explicit ⏮: one backward jump, floors reset to there.
                 ttsAllowBackward = false
@@ -708,26 +769,27 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun openBook(it: LibraryItem) = viewModelScope.launch {
-        runCatching { it.coverFile?.let { cf -> val src = java.io.File(repo.coversDir, cf); if (src.exists()) {
-            val values = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "power-off-cover.png")
-                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/EinkReader") }
-            app.contentResolver.delete(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, android.provider.MediaStore.Images.Media.DISPLAY_NAME + "=?", arrayOf("power-off-cover.png"))
-            val uri = app.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            var wrote=false; if (uri != null) { val os=app.contentResolver.openOutputStream(uri); if(os!=null){ os.use { out -> src.inputStream().use { inp -> inp.copyTo(out) } }; wrote=true } }
-            debugPowerOff = if (uri != null && wrote) "Pictures/EinkReader/power-off-cover.png uri=$uri" else "power-off write failed: uri null" } } }
-            .onFailure { debugPowerOff = "power-off write failed: ${it.message}" }
+        runCatching {
+            it.coverFile?.let { coverName ->
+                val source = java.io.File(repo.coversDir, coverName)
+                if (source.isFile) {
+                    val result = PowerOffCoverWriter.write(source, AndroidPowerOffCoverMedia(app.contentResolver))
+                    android.util.Log.i("ReaderViewModel", "power-off cover duplicate deletes=${result.deleted}")
+                    debugPowerOff = "Pictures/EinkReader/${PowerOffCoverWriter.FILE_NAME}; deleted=${result.deleted}"
+                }
+            }
+        }.onFailure { debugPowerOff = "power-off write failed: ${it.message}" }
         busy = true
         runCatching { repo.open(it) }.onSuccess { b ->
             book?.close()
             book = b; item = it
-            // Per-book settings (direction, 繁簡, native CSS, split ...) load on EVERY open. A book
-            // with none saved starts from the global defaults -- it must not inherit whatever the
-            // previously opened book left in memory (build 79: 金庸傳 horizontal leaked to 俠客行).
+            lastTtsSentence = null
+            lrcChapterHtml = null
+            lrcTocTitle = null
+            // Settings are per-book only; an unsaved book always starts with built-in defaults.
             val savedJson = runCatching { store.library.first() }.getOrDefault(library)
                 .firstOrNull { x -> x.id == it.id }?.settingsJson ?: it.settingsJson
-            settings = savedJson.takeIf { j -> j.isNotEmpty() }?.let { j -> store.decodeSettingsPublic(j) } ?: globalSettings
+            settings = savedJson.takeIf { j -> j.isNotEmpty() }?.let { j -> store.decodeSettingsPublic(j) } ?: ReaderSettings()
             tts.userRate = settings.ttsRate
             loadBookmarks()
             info = b.info
@@ -789,8 +851,8 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         showToc = false; showSettings = false; showVoices = false
         info = null
         book?.close(); book = null; item = null
-        // Back at the library: edits there target the global defaults again, never the closed book.
-        settings = globalSettings
+        settings = ReaderSettings()
+        shelfResetToken++
         bookmarks = emptyList()
     }
 
@@ -889,7 +951,13 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         val inf = info ?: return
         if (i !in inf.spine.indices) return
         resetTtsPaging()
+        val chapterChanged = i != chapter
+        if (chapterChanged) {
+            lastTtsSentence = null
+            lrcChapterHtml = null
+        }
         chapter = i
+        lrcTocTitle = inf.toc.lastOrNull { it.spineIndex <= i }?.title
         pageStartOffset = -1; pageEndOffset = -1  // new chapter not laid out yet: nothing is bookmarked until JS reports the page
         resumeAfterLongPressMenu = false
         footnote = null; dictPopup = null; longPressMenu = null
@@ -899,6 +967,7 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
             verticalNow = load.vertical
             chapterLanguage = load.language
             pageLoad = load
+            loadLrcChapter(i)
         }
     }
 
@@ -964,6 +1033,9 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
             footnote = null; dictPopup = null
             val n = settings.fullRefreshEvery
             if (n > 0 && ++turnsSinceRefresh >= n) { turnsSinceRefresh = 0; fullRefresh() }
+        }
+        if (byUser && chapter == (info?.spine?.lastIndex ?: -1) && t > 0 && p >= t - 1) {
+            saveLastLrc(finished = true)
         }
         saveProgress()
     }
@@ -1377,7 +1449,11 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun updateSettings(rerender: Boolean = true, f: (ReaderSettings) -> ReaderSettings) {
         settings = f(settings)
-        viewModelScope.launch { val b=item; if(b!=null){val sj=store.encodeSettingsPublic(settings); store.updateLibrary{lib->lib.map{if(it.id==b.id)it.copy(settingsJson=sj) else it}}} else store.saveSettings(settings) }
+        viewModelScope.launch {
+            val b = item ?: return@launch
+            val sj = store.encodeSettingsPublic(settings)
+            store.updateLibrary { lib -> lib.map { if (it.id == b.id) it.copy(settingsJson = sj) else it } }
+        }
         if (rerender && info != null) {
             runCatching { if (tts.active) stopTts(); rerender() }
         }

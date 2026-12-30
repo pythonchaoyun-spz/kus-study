@@ -135,6 +135,12 @@ function fixFootnoteMarkers(){document.querySelectorAll('a[href*="#"]').forEach(
  if(hasGeneratedMarker(a)||!isNote(a))return;
  setFootnoteLabel(a,FN_FALLBACK_MARK);})}
 function collect(){nodes=[];var w=document.createTreeWalker(ct,NodeFilter.SHOW_TEXT,{acceptNode:function(n){var t=n.parentNode.nodeName;if(t==='SCRIPT'||t==='STYLE')return NodeFilter.FILTER_REJECT;if(n.parentElement&&n.parentElement.closest&&n.parentElement.closest('.eink-hidden-footnote'))return NodeFilter.FILTER_REJECT;return NodeFilter.FILTER_ACCEPT}});var n;while(n=w.nextNode())nodes.push(n)}
+function fitSuppliedFigures(){if(typeof window.fitFigures!=='function')return;
+ document.body.style.setProperty('writing-mode',C.vertical?'vertical-rl':'horizontal-tb','important');
+ var cols=C.vertical?1:(C.twoColumn?2:1),fitW=C.vertical?pw:(pw-gap*(cols-1))/cols;
+ var left=parseFloat(vp.style.left)||0,top=parseFloat(vp.style.top)||0;
+ window.__figureFitReport=window.fitFigures(document,fitW,ph,{pageAxis:'x',columnGap:C.vertical?0:gap,
+  pageTop:top,pageLeft:left,pageRight:left+pw});}
 function layout(){
  var W=window.innerWidth,H=window.innerHeight,m=C.margin,fs=C.fontPx,pitch=fs*C.lineHeight;
  document.body.classList.toggle('v',C.vertical);
@@ -149,8 +155,8 @@ function layout(){
  else{var cols=C.twoColumn?2:1;ct.style.left='0';ct.style.right='auto';ct.style.columnCount=cols;ct.style.columnGap=gap+'px';ct.style.columnFill='auto';
   ct.style.setProperty('--cw',((pw-gap*(cols-1))/cols)+'px');}
  ct.style.transform='translateX(0px)';var _h=document.getElementById('figHint');if(_h)_h.style.display='none';
- if(C.vertical){resetFigureFit();sizeFigureHboxes();fitFigureUnits();vPaginate();shrinkFigureOverflow();}
- else{adjustFigures();var sw=ct.scrollWidth;total=Math.max(1,Math.ceil((sw+gap)/stride-0.02));}
+ if(C.vertical){resetFigureFit();sizeFigureHboxes();fitFigureUnits();vPaginate();shrinkFigureOverflow();fitSuppliedFigures();vPaginate();}
+ else{adjustFigures();fitSuppliedFigures();var sw=ct.scrollWidth;total=Math.max(1,Math.ceil((sw+gap)/stride-0.02));}
  if(coverImg)sizeCover(coverImg);
  if(searchHl)applyHl(searchHl[0],searchHl[1],false,true);else if(lastHl)applyHl(lastHl[0],lastHl[1],false);
  try{Bridge.onDebug(window.dbg());}catch(e){}
@@ -1065,7 +1071,7 @@ if(document.readyState==='complete')whenReady();else window.addEventListener('lo
 ${chapter.headHtml}
 <style>$ourCss</style>
 </head><body><div id="vp"><div id="content">${chapter.bodyHtml}</div></div>
-<script>window.CFG=$cfg;</script><script>$JS</script></body></html>"""
+<script src="$ORIGIN/assets/figure-fit.js"></script><script>window.CFG=$cfg;</script><script>$JS</script></body></html>"""
     }
 
     /** Small page used by the footnote popover card. */
