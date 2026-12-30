@@ -445,7 +445,9 @@
       var g = geometry(doc, pageW, pageH, opts);
       var before = inspect(u, g, opts, false);
       if (!before.failures.length) {
-        return { unit: name, action: 'none', step: 'untouched', before: before, after: before };
+        // Long captions may already span columns without needing any fitting.
+        var naturallySpilled = before.captionColumns.length > 1;
+        return { unit: name, action: naturallySpilled ? 'spill' : 'none', step: 'untouched', before: before, after: before };
       }
       var step = fitOne(doc, u, g, opts, before);
       alignTail(doc, u, g);
