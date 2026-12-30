@@ -88,9 +88,9 @@ jobs:
             printf '%s\n' "$cert_report" >&2
             exit 1
           fi
-          fingerprint="$(printf '%s\n' "$cert_report" | awk -F': ' '$1 ~ /^[[:space:]]*Signer #1 certificate SHA-256 digest[[:space:]]*$/ { gsub(/[[:space:]\r]/, "", $2); print $2; exit }')"
-          if [ -z "$fingerprint" ]; then
-            echo 'Could not parse the SHA-256 certificate fingerprint from apksigner output:' >&2
+          fingerprint="$(printf '%s\n' "$cert_report" | awk -F': ' 'tolower($0) ~ /certificate sha-256 digest:/ { value=$NF; gsub(/[[:space:]\r]/, "", value); print value; exit }')"
+          if [[ ! "$fingerprint" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo 'Could not parse a valid 64-digit SHA-256 certificate fingerprint from apksigner output:' >&2
             printf '%s\n' "$cert_report" >&2
             exit 1
           fi
