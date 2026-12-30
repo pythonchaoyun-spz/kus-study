@@ -60,7 +60,7 @@ internal class AndroidPowerOffCoverMedia(private val resolver: ContentResolver) 
 
     override fun insertBase(): String? {
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, FILE_NAME)
+            put(MediaStore.Images.Media.DISPLAY_NAME, PowerOffCoverWriter.FILE_NAME)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/EinkReader")
         }

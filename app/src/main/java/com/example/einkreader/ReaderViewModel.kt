@@ -899,47 +899,23 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
                 val raw = b.readText(path) ?: return@map ""
                 val doc0 = org.jsoup.Jsoup.parse(raw, "", org.jsoup.parser.Parser.xmlParser())
                 val processed = cjk.process(doc0, isVertical(inf), settings.chineseMode, settings.useBookCss)
-                val frag = org.jsoup.Jsoup.parseBodyFragment(processed.bodyHtml)
-                frag.select("script, style, [role=doc-footnotes], [role=doc-endnotes], [role=doc-footnote]").remove()
-                frag.allElements.filter { el ->
-                    val cls = (el.className() + " " + el.id()).lowercase()
-                    el.normalName() in setOf("section","aside","div","ol","ul") &&
-                        (cls.contains("footnote") || cls.contains("endnote"))
-                }.forEach { it.remove() }
-                val sb = StringBuilder()
-                org.jsoup.select.NodeTraversor.traverse(object : org.jsoup.select.NodeVisitor {
-                    override fun head(node: org.jsoup.nodes.Node, depth: Int) {
-                        if (node is org.jsoup.nodes.TextNode) sb.append(node.wholeText)
-                    }
-                    override fun tail(node: org.jsoup.nodes.Node, depth: Int) {}
-                }, frag.body())
-                sb.toString()
+                SearchIndex.visibleText(processed.bodyHtml)
             }
             // Ku spec: exact input first (乾隆 only 乾隆); only if
             // no exact hit in the whole book, convert both keyword
             // and text to Simplified and search again (两个小傢伙
             // finds 兩個小傢伙). Conversion 1-1, pos maps back.
             searchCache = inf.title to texts
-            fun collect(simplified: Boolean): List<SearchResult> {
-                val out = mutableListOf<SearchResult>()
-                val needle = if (simplified)
-                    runCatching { cjk.convertText(q, ChineseMode.SIMPLIFIED) }.getOrDefault(q) else q
-                texts.forEachIndexed { idx, text ->
-                    val hay = if (simplified)
-                        runCatching { cjk.convertText(text, ChineseMode.SIMPLIFIED) }.getOrDefault(text) else text
-                    var pos = hay.indexOf(needle)
-                    while (pos >= 0 && out.size < 100) {
-                        val title = inf.toc.lastOrNull { it.spineIndex <= idx }?.title ?: "第 ${idx+1} 章"
-                        val normOff = text.substring(0, pos).count { !(it.isWhitespace() || it == '\u00A0' || it == '\uFEFF') }
-                        out += SearchResult(idx, title,
-                            text.substring(pos, minOf(text.length, pos + needle.length + 50)), needle.length, normOff)
-                        pos = hay.indexOf(needle, pos + needle.length.coerceAtLeast(1))
-                    }
-                }
-                return out
-            }
-            val exact = collect(false)
-            val out = if (exact.isNotEmpty()) exact else collect(true)
+            val out = SearchIndex.search(
+                query = q,
+                chapterTexts = texts,
+                titleForChapter = { idx ->
+                    inf.toc.lastOrNull { it.spineIndex <= idx }?.title ?: "第 ${idx + 1} 章"
+                },
+                simplify = { text ->
+                    runCatching { cjk.convertText(text, ChineseMode.SIMPLIFIED) }.getOrDefault(text)
+                },
+            )
             withContext(Dispatchers.Main) { if(!warm) searchResults = out; searching = false }
         }
     }

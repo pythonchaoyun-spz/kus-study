@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RectangleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -78,15 +78,15 @@ internal fun TileCover(vm: ReaderViewModel, book: LibraryItem, modifier: Modifie
             }
         }
 
-        if (unread) NewRibbon()
-        else if (percent != null) PercentStrip(percent)
+        if (unread) NewRibbon(Modifier.align(Alignment.TopStart))
+        else if (percent != null) PercentStrip(percent, Modifier.align(Alignment.BottomCenter))
     }
 }
 
 @Composable
-private fun NewRibbon() {
+private fun NewRibbon(modifier: Modifier) {
     Box(
-        modifier = Modifier.align(Alignment.TopStart)
+        modifier = modifier
             .offset(x = (-8).dp, y = 39.dp)
             .rotate(45f)
             .width(120.dp)
@@ -99,9 +99,9 @@ private fun NewRibbon() {
 }
 
 @Composable
-private fun PercentStrip(percent: Int) {
+private fun PercentStrip(percent: Int, modifier: Modifier) {
     Box(
-        modifier = Modifier.align(Alignment.BottomCenter)
+        modifier = modifier
             .fillMaxWidth()
             .height(LabelStripHeight)
             .background(PercentStripWhite),
