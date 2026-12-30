@@ -156,8 +156,10 @@ class FigureFitWebViewTest : QaTestBase() {
           html,body{margin:0;padding:0;width:360px;height:600px;overflow:hidden;font:16px/1.2 sans-serif}
           figure{margin:0;break-inside:avoid;overflow:visible}
           img{display:block}figcaption{font:16px/1.2 sans-serif;white-space:normal}
-          body.vertical figure{display:block;box-sizing:border-box;max-width:360px}
-          body.vertical figcaption{writing-mode:horizontal-tb;text-align:center;max-width:100%}
+          body.vertical figure{display:block;box-sizing:border-box;width:520px;max-width:360px;margin:0;overflow:hidden}
+          body.vertical .hbox{display:inline-block;box-sizing:border-box;width:520px;max-width:360px;writing-mode:horizontal-tb;text-align:center;text-indent:0;max-height:600px;vertical-align:top;margin:0;overflow:hidden;break-inside:avoid}
+          body.vertical .hbox img{display:block;margin:0 auto;max-width:none;max-height:none;width:auto;height:auto;object-fit:contain}
+          body.vertical .hbox figcaption{display:block;box-sizing:border-box;width:100%;writing-mode:horizontal-tb;text-align:center;white-space:normal;overflow-wrap:break-word;word-break:break-word;font-size:.85em;line-height:1.5;margin:.35em 0 0}
         </style><script>$module</script></head><body></body>
         <script>
         (function(){
@@ -240,6 +242,12 @@ class FigureFitWebViewTest : QaTestBase() {
             document.body.style.cssText='margin:0;padding:0;width:360px;height:600px;overflow:hidden;writing-mode:'+(vertical?'vertical-rl':'horizontal-tb')+';'+
               (vertical?'':'column-width:360px;column-gap:20px;column-fill:auto;');
             document.body.innerHTML=markup;
+            if(vertical)Array.prototype.forEach.call(document.querySelectorAll('figure'),function(figure){
+              figure.classList.add('hfig');
+              var box=document.createElement('div');box.className='hbox';
+              while(figure.firstChild)box.appendChild(figure.firstChild);
+              figure.appendChild(box);
+            });
             var images=Array.prototype.slice.call(document.querySelectorAll('img'));
             (function waitImages(){
               if(images.some(function(image){return !image.complete||!image.naturalWidth;})){setTimeout(waitImages,10);return;}
