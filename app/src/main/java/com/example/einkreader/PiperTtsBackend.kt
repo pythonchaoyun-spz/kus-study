@@ -73,7 +73,7 @@ class PiperTtsBackend(private val ctx: Context) {
 
     fun release() {
         synchronized(lock) {
-            runCatching { tts?.release() }
+            runCatching { tts?.free() }
             tts = null
             ready = false
         }

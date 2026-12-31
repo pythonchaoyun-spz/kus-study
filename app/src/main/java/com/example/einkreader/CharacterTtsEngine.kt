@@ -1,6 +1,9 @@
 package com.example.einkreader
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaDataSource
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -200,6 +203,11 @@ class CharacterTtsEngine(private val ctx: Context) {
     private var edgeRetryAt = 0L                       // cooldown end; Edge retries after this
     private var player: MediaPlayer? = null
     private val synthPool = Executors.newFixedThreadPool(2) { r -> Thread(r, "edge-tts").apply { isDaemon = true } }
+    private val kokoro = KokoroTtsBackend(ctx.applicationContext)
+    private val kokoroPool = Executors.newSingleThreadExecutor { r -> Thread(r, "kokoro-tts").apply { isDaemon = true } }
+    private val kokoroTrackLock = Any()
+    @Volatile private var kokoroTrack: AudioTrack? = null
+    @Volatile private var kokoroFuture: java.util.concurrent.Future<*>? = null
     private val audioCache = HashMap<String, CompletableFuture<ByteArray>>()
     // Playback generation each cached/prefetching Edge future belongs
     // to. A jump/pause bumps gen; stale-generation prefetches are
@@ -243,6 +251,8 @@ class CharacterTtsEngine(private val ctx: Context) {
         get() = EdgeTtsClient.catalog.map {
             VoiceOption(it.name, "Edge ${it.label}", "Edge",
                 if (it.female) Gender.FEMALE else Gender.MALE, it.locale)
+        } + KokoroVoiceCatalog.pickerOrder.map {
+            VoiceOption(it.voiceName, it.label, "Kokoro", it.gender, it.locale)
         } + chinesePool.map { v ->
             val region = when (v.locale.country.uppercase()) {
                 "TW" -> "台灣"; "CN" -> "大陸"; "HK" -> "香港·粵語"; else -> v.locale.country
@@ -254,6 +264,9 @@ class CharacterTtsEngine(private val ctx: Context) {
 
     /** Voice names for the picker (all Chinese voices, Edge first). */
     val voiceNames: List<String> get() = voiceOptions.map { it.name }
+
+    /** Installed Google/system Chinese voice names (independent of Edge/Kokoro). */
+    val googleVoiceNames: List<String> get() = chinesePool.map { it.name }
 
     init {
         val listener = TextToSpeech.OnInitListener { st ->
@@ -435,7 +448,7 @@ class CharacterTtsEngine(private val ctx: Context) {
             !isChineseLocale -> "${locale.getDisplayName(Locale.TRADITIONAL_CHINESE)}本機聲音${narratorLocalVoiceName?.let { "（$it）" } ?: ""}"
             useEdgeTts && edgeHealthy -> "${ReaderRules.narratorEdgeVoiceLabel(actualNarratorEdgeVoice())}（Edge，已快取段落）／本機女聲（未快取/斷線即切換）"
             else -> "${ReaderRules.narratorEdgeVoiceLabel(actualNarratorEdgeVoice())}（Edge）／Voice 1 本機女聲備援${if (useEdgeTts) "（Edge 背景探測中）" else ""}"
-        }}\nTTS 引擎：$label（${pkg ?: "?"}）\n語言：${locale.getDisplayName(Locale.TRADITIONAL_CHINESE)}（${locale.toLanguageTag()}）　目前聲音：$voice\n可用中文聲音：Edge ${EdgeTtsClient.catalog.size} 個＋Google ${chinesePool.size} 個" +
+        }}\nTTS 引擎：$label（${pkg ?: "?"}）\nKokoro 本機：${kokoro.statusSummary()}\n語言：${locale.getDisplayName(Locale.TRADITIONAL_CHINESE)}（${locale.toLanguageTag()}）　目前聲音：$voice\n可用中文聲音：Edge ${EdgeTtsClient.catalog.size} 個＋Kokoro ${KokoroVoiceCatalog.voices.size} 個＋Google ${chinesePool.size} 個" +
             if (chinesePool.isNotEmpty()) "\n" + chinesePool.joinToString("、") { it.name } else ""
     }
 
@@ -1077,6 +1090,11 @@ class CharacterTtsEngine(private val ctx: Context) {
         // A manual Google voice pick is honoured consistently (no Edge
         // override on cached segments).
         val c = charOf(s)
+        val kokoroVoice = KokoroVoiceCatalog.byVoiceName(c.voiceName)
+        if (kokoroVoice != null) {
+            playKokoro(i, g, kokoroVoice)
+            return
+        }
         val manualGoogle = c.voiceName?.let { it !in EdgeTtsClient.voices } == true
         val fixedEdge = !manualGoogle &&
             (c.name == narrator.name || ReaderRules.isUnknownDialogue(c.name) ||
@@ -1418,6 +1436,184 @@ class CharacterTtsEngine(private val ctx: Context) {
         player = null
     }
 
+    // ---- Kokoro local neural TTS playback ----------------------------------
+
+    private fun buildKokoroTrack(sampleRate: Int): AudioTrack {
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_FLOAT,
+        ).coerceAtLeast(sampleRate / 2 * 4)
+        return AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+    }
+
+    private fun stopKokoro() {
+        kokoroFuture?.cancel(true)
+        kokoroFuture = null
+        synchronized(kokoroTrackLock) {
+            kokoroTrack?.let {
+                runCatching { it.pause() }
+                runCatching { it.flush() }
+                runCatching { it.stop() }
+                runCatching { it.release() }
+            }
+            kokoroTrack = null
+        }
+    }
+
+    private fun playKokoro(i: Int, g: Int, voice: KokoroVoice) {
+        val s = segs.getOrNull(i) ?: return
+        val c = charOf(s)
+        val (_, rate) = prosody(c)
+        val speed = (rate * (if (s.kai) 0.85f else 1f) * (if (s.soft) 0.9f else 1f) * userRate).coerceIn(0.5f, 2.5f)
+        val spoken = ReaderRules.spokenText(s.text)
+        voiceLine = "Kokoro 本機"
+        actualVoiceName = voice.voiceName
+        if (!kokoro.ready) status = "Kokoro 模型載入中（首次較久）…"
+        kokoroFuture = kokoroPool.submit {
+            var track: AudioTrack? = null
+            try {
+                if (!kokoro.init()) {
+                    val reason = kokoro.failure.ifBlank { "未知錯誤" }
+                    main.post {
+                        if (g != gen || !speaking) return@post
+                        refreshEngineInfo()
+                        status = "Kokoro 無法使用（$reason），改用本機 Google 聲音，不是選的 ${voice.id}"
+                        speakGoogle(i, g, null)
+                    }
+                    return@submit
+                }
+                if (g != gen || !speaking || Thread.currentThread().isInterrupted) return@submit
+                main.post {
+                    if (g != gen) return@post
+                    refreshEngineInfo()
+                    if (status.startsWith("Kokoro 模型載入中")) status = ""
+                }
+                val sr = kokoro.sampleRate
+                var wrote = false
+                kokoro.generateWithCallback(spoken, sid = voice.sid, speed = speed) { chunk ->
+                    if (g != gen || !speaking || Thread.currentThread().isInterrupted) return@generateWithCallback false
+                    val t = synchronized(kokoroTrackLock) {
+                        if (g != gen || !speaking) return@synchronized null
+                        track ?: buildKokoroTrack(sr).also { created ->
+                            created.play()
+                            track = created
+                            kokoroTrack = created
+                        }
+                    } ?: return@generateWithCallback false
+                    val ok = runCatching {
+                        t.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING) >= 0
+                    }.getOrDefault(false)
+                    if (ok) wrote = true
+                    ok
+                }
+                if (g == gen && speaking && !Thread.currentThread().isInterrupted) {
+                    if (!wrote) {
+                        main.post {
+                            if (g != gen || !speaking) return@post
+                            status = "Kokoro 產生音訊為空，改用本機 Google 聲音，不是選的 ${voice.id}"
+                            speakGoogle(i, g, null)
+                        }
+                    } else {
+                        main.post { if (g == gen && speaking) advance(i) }
+                    }
+                }
+            } catch (e: Throwable) {
+                if (g == gen && speaking && !Thread.currentThread().isInterrupted) {
+                    main.post {
+                        if (g != gen || !speaking) return@post
+                        status = "Kokoro 播放失敗（${e.message ?: e.javaClass.simpleName}），改用本機 Google 聲音，不是選的 ${voice.id}"
+                        speakGoogle(i, g, null)
+                    }
+                }
+            } finally {
+                synchronized(kokoroTrackLock) {
+                    track?.let {
+                        runCatching { it.stop() }
+                        runCatching { it.release() }
+                        if (kokoroTrack === it) kokoroTrack = null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun previewKokoro(g: Int, text: String, voice: KokoroVoice, c: CharacterVoice) {
+        val (_, rate) = prosody(c)
+        val speed = (rate * userRate).coerceIn(0.5f, 2.5f)
+        voiceLine = "Kokoro 本機"
+        actualVoiceName = voice.voiceName
+        status = if (kokoro.ready) "Kokoro 試聽合成中：${voice.id}…" else "Kokoro 模型載入中（首次較久）…"
+        kokoroFuture = kokoroPool.submit {
+            var track: AudioTrack? = null
+            try {
+                if (!kokoro.init()) {
+                    val reason = kokoro.failure.ifBlank { "未知錯誤" }
+                    main.post {
+                        if (g != gen) return@post
+                        refreshEngineInfo()
+                        status = "Kokoro 試聽失敗（$reason），改播本機 Google 聲音，不是選的 ${voice.id}"
+                        previewGoogle(g, 0)
+                    }
+                    return@submit
+                }
+                if (g != gen || Thread.currentThread().isInterrupted) return@submit
+                val sr = kokoro.sampleRate
+                kokoro.generateWithCallback(text, sid = voice.sid, speed = speed) { chunk ->
+                    if (g != gen || Thread.currentThread().isInterrupted) return@generateWithCallback false
+                    val t = synchronized(kokoroTrackLock) {
+                        if (g != gen) return@synchronized null
+                        track ?: buildKokoroTrack(sr).also { created ->
+                            created.play()
+                            track = created
+                            kokoroTrack = created
+                        }
+                    } ?: return@generateWithCallback false
+                    runCatching {
+                        t.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING) >= 0
+                    }.getOrDefault(false)
+                }
+                main.post {
+                    if (g != gen) return@post
+                    refreshEngineInfo()
+                    if (status.startsWith("Kokoro 試聽") || status.startsWith("Kokoro 模型")) status = ""
+                }
+            } catch (e: Throwable) {
+                if (g == gen && !Thread.currentThread().isInterrupted) {
+                    main.post {
+                        if (g != gen) return@post
+                        status = "Kokoro 試聽失敗（${e.message ?: e.javaClass.simpleName}），改播本機 Google 聲音，不是選的 ${voice.id}"
+                        previewGoogle(g, 0)
+                    }
+                }
+            } finally {
+                synchronized(kokoroTrackLock) {
+                    track?.let {
+                        runCatching { it.stop() }
+                        runCatching { it.release() }
+                        if (kokoroTrack === it) kokoroTrack = null
+                    }
+                }
+            }
+        }
+    }
+
     // ---- Google / system playback ------------------------------------------
 
     private fun speakGoogle(i: Int, g: Int, forcedVoice: Voice?) {
@@ -1481,6 +1677,11 @@ class CharacterTtsEngine(private val ctx: Context) {
         stopPlayback(); cancelStalePrefetches()
         val g = gen
         previewText = text; previewChar = c
+        val kokoroVoice = KokoroVoiceCatalog.byVoiceName(c.voiceName)
+        if (kokoroVoice != null) {
+            previewKokoro(g, text, kokoroVoice, c)
+            return
+        }
         if (forceEdge == true) { edgeFailStreak = 0; edgeRetryAt = 0L }   // explicit Edge audition: retry
         if (forceEdge ?: false) {   // Google main; Edge only for explicit Edge voice audition
             val (pitch, rate) = prosody(c)
@@ -1565,6 +1766,7 @@ class CharacterTtsEngine(private val ctx: Context) {
 
     private fun stopPlayback() {
         stopPlayer()
+        stopKokoro()
         if (ready) runCatching { tts.stop() }
     }
 
@@ -1583,6 +1785,8 @@ class CharacterTtsEngine(private val ctx: Context) {
     }
     fun shutdown() {
         stop()
+        kokoro.release()
+        kokoroPool.shutdownNow()
         if (ready) runCatching { tts.shutdown() }
     }
 

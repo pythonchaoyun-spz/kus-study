@@ -27,6 +27,11 @@ val continuityKeystoreFile = System.getenv("ANDROID_KEYSTORE_PATH")
     ?.let(::File)
     ?.takeIf { it.isFile }
 
+// Real sherpa-onnx native runtime AAR fetched at build time by build-apk.yml.
+// When absent (e.g. JVM unit tests / emulator UI QA), src/stub/java compiles instead.
+val sherpaOnnxAar = file("libs/sherpa-onnx-static-link-onnxruntime-1.13.3.aar")
+val hasRealSherpaOnnx = sherpaOnnxAar.isFile
+
 android {
     namespace = "com.example.einkreader"
     compileSdk = 35
@@ -42,6 +47,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Single source of truth for the device output dir; read by Qa.outDir in androidTest.
         testInstrumentationRunnerArguments["qaOutDir"] = qaDeviceDir
+        buildConfigField("boolean", "REAL_SHERPA_ONNX", hasRealSherpaOnnx.toString())
     }
 
     signingConfigs {
@@ -73,15 +79,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // Keep big fonts / dictionaries uncompressed so they stream fast from assets.
     androidResources { noCompress += listOf("otf", "ttf", "txt") }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
-android.sourceSets.getByName("main") { java.srcDir("src/stub/java") }
+if (!hasRealSherpaOnnx) {
+    android.sourceSets.getByName("main") { java.srcDir("src/stub/java") }
+}
 
 dependencies {
+    if (hasRealSherpaOnnx) {
+        implementation(files("libs/sherpa-onnx-static-link-onnxruntime-1.13.3.aar"))
+    }
     implementation("androidx.compose.material:material-icons-extended")
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")

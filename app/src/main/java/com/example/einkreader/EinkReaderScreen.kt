@@ -1017,6 +1017,7 @@ private val EdgeVoiceCatalogue: List<Pair<String, List<Pair<String, String>>>> =
 private fun voiceLabel(name: String?, gender: Gender = Gender.NEUTRAL): String = when {
     name == null -> "自動"
     name.equals("cmn-tw-x-ctc-local", true) -> "Voice 1 本機台灣女聲"
+    KokoroVoiceCatalog.isKokoroVoice(name) -> KokoroVoiceCatalog.displayLabel(name) ?: name
     // Japanese system voice (ja-jp-x-…): label what is actually
     // heard, never 台灣女聲/曉臻 (Ku). Narrator is female by design.
     Regex("(?i)^(ja[-_]|.*[-_]ja[-_]jp)").containsMatchIn(name) -> when (gender) {
@@ -1087,6 +1088,20 @@ private fun VoicePickerDialog(vm: ReaderViewModel, c: CharacterVoice,
                         }
                     }
                 }
+                item {
+                    VoiceSectionHeader(
+                        if (KokoroTtsBackend.isRealRuntime)
+                            "Kokoro 本機（中英·int8 v1.1，${KokoroVoiceCatalog.voices.size} 聲線）"
+                        else
+                            "Kokoro 本機（此建置未含原生 AAR，點選會顯示錯誤並改播 Google）"
+                    )
+                }
+                items(KokoroVoiceCatalog.pickerOrder, key = { it.voiceName }) { kv ->
+                    VoiceRow("${kv.label}　${kv.voiceName}", c.voiceName == kv.voiceName) {
+                        t.updateCharacter(c.copy(voiceName = kv.voiceName))
+                        t.previewVoice(kv.voiceName)
+                    }
+                }
                 item { VoiceSectionHeader("Google / 系統中文聲音") }
                 if (google.isEmpty()) {
                     item { Text("（沒有偵測到系統中文聲音）", Modifier.padding(14.dp), color = Ink, fontSize = 22.sp) }
@@ -1127,6 +1142,7 @@ private fun VoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun VoicesOverlay(vm: ReaderViewModel) {
     val t = vm.tts
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var pickingFor by remember { mutableStateOf<String?>(null) }
     // Listed roles (Ku): narrator + this chapter's named speakers
     // only; passersby are NOT in this list (the bottom TTS bar still
@@ -1153,6 +1169,10 @@ private fun VoicesOverlay(vm: ReaderViewModel) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(ReaderRules.currentChapterHeading(listed.size), Modifier.weight(1f), color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                EinkButton("Kokoro 測試") {
+                    ctx.startActivity(android.content.Intent(ctx, com.example.kokorobench.BenchActivity::class.java))
+                }
+                Spacer(Modifier.width(8.dp))
                 // Close via VM: restores the narration highlight on
                 // the current segment (panel open/close loses it).
                 EinkButton("完成") { vm.closeVoicesPanel(restartIfSpeaking = true) }

@@ -158,14 +158,8 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** Google/system Chinese voice names. Engine voiceNames returns Edge
-     *  names while Edge is on, so fall back to the pool list the engine
-     *  already publishes in engineInfo. (Engine should expose this directly.) */
-    fun googleVoiceNames(): List<String> {
-        if (!tts.useEdgeTts) return tts.voiceNames
-        val last = tts.engineInfo.substringAfterLast('\n', "")
-        if (!last.contains('、')) return emptyList()
-        return last.split('、').map { it.trim() }.filter { it.isNotEmpty() }
-    }
+     *  names directly without scraping engineInfo (which now includes Kokoro). */
+    fun googleVoiceNames(): List<String> = tts.googleVoiceNames
 
     /**
      * Actual voice name in effect for [c]: the manual pick if any, else the
