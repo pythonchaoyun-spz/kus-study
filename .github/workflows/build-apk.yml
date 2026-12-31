@@ -71,7 +71,7 @@ jobs:
           apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner -print -quit)"
           test -x "$apksigner"
           cert_report="$("$apksigner" verify --print-certs "$apk")"
-          fingerprint="$(printf '%s\n' "$cert_report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          fingerprint="$(printf '%s\n' "$cert_report" | awk -F': ' 'tolower($0) ~ /certificate sha-256 digest:/ { value=$NF; gsub(/[[:space:]\r]/, "", value); print value; exit }')"
           test -n "$fingerprint"
           printf 'Signing mode: %s\nSHA-256 certificate fingerprint: %s\n' "$ANDROID_SIGNING_MODE" "$fingerprint"
           {
