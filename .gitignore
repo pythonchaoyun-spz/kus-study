@@ -9,6 +9,8 @@ local.properties
 app/src/main/assets/fonts/*.otf
 app/src/main/assets/fonts/*.ttf
 app/src/main/assets/opencc/*.txt
+app/libs/*.aar
+app/src/main/assets/kokoro/
 # Generated at build time from app/icon-b64/*.b64 (see decodeLauncherIcon)
 app/src/main/res/mipmap-*/ic_launcher.png
 # Never commit signing material.

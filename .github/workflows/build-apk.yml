@@ -43,6 +43,41 @@ jobs:
           test -s app/src/main/assets/fonts/NotoSerifCJKtc-Regular.otf
           test -s app/src/main/assets/fonts/TW-Kai-98_1.ttf
           test -s app/src/main/assets/opencc/STPhrases.txt
+      - name: Fetch and verify sherpa-onnx AAR and Kokoro int8 v1.1 model
+        run: |
+          set -euo pipefail
+          AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.3/sherpa-onnx-static-link-onnxruntime-1.13.3.aar"
+          AAR_SHA="9f065fe6f2cab09fd48eaa580097293e077637ad53a5e89c5c58a36509386ac7"
+          MODEL_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2"
+          MODEL_SHA="6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c"
+
+          mkdir -p app/libs app/src/main/assets/kokoro /tmp/kokoro-extract
+          curl -fL --retry 3 -o app/libs/sherpa-onnx-static-link-onnxruntime-1.13.3.aar "$AAR_URL"
+          echo "$AAR_SHA  app/libs/sherpa-onnx-static-link-onnxruntime-1.13.3.aar" | sha256sum -c -
+
+          curl -fL --retry 3 -o /tmp/kokoro-int8-multi-lang-v1_1.tar.bz2 "$MODEL_URL"
+          echo "$MODEL_SHA  /tmp/kokoro-int8-multi-lang-v1_1.tar.bz2" | sha256sum -c -
+
+          tar -xjf /tmp/kokoro-int8-multi-lang-v1_1.tar.bz2 -C /tmp/kokoro-extract
+          SRC="/tmp/kokoro-extract/kokoro-int8-multi-lang-v1_1"
+          DEST="app/src/main/assets/kokoro"
+          rm -rf "$DEST" && mkdir -p "$DEST"
+          # Omit unused dict/ (14 MB) and lexicon-gb-en.txt (6.1 MB); sherpa-onnx v1.13.3 KokoroMultiLangLexicon does not load dictDir.
+          for f in model.int8.onnx voices.bin tokens.txt lexicon-us-en.txt lexicon-zh.txt date-zh.fst number-zh.fst phone-zh.fst LICENSE README.md; do
+            cp "$SRC/$f" "$DEST/$f"
+          done
+          cp -r "$SRC/espeak-ng-data" "$DEST/espeak-ng-data"
+
+          test -s "$DEST/model.int8.onnx"
+          test -s "$DEST/voices.bin"
+          test -s "$DEST/tokens.txt"
+          test -s "$DEST/lexicon-us-en.txt"
+          test -s "$DEST/lexicon-zh.txt"
+          test -d "$DEST/espeak-ng-data"
+          echo "Packaged Kokoro assets total size:"
+          du -sh "$DEST"
+          du -sh "$DEST"/* | sort -h
+          rm -rf /tmp/kokoro-extract /tmp/kokoro-int8-multi-lang-v1_1.tar.bz2
       - name: Configure optional continuity signing
         env:
           ANDROID_SIGNING_KEY_B64: ${{ secrets.ANDROID_SIGNING_KEY_B64 }}
@@ -66,6 +101,16 @@ jobs:
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release.apk
           test -s "$apk"
+          apk_bytes="$(stat -c%s "$apk")"
+          apk_mb="$(awk -v b="$apk_bytes" 'BEGIN { printf "%.1f", b/1048576 }')"
+          # Verify the real sherpa-onnx native library and Kokoro model are packaged (never stub fallback).
+          zip_list="$(unzip -l "$apk")"
+          printf '%s\n' "$zip_list" | grep -q 'lib/arm64-v8a/libsherpa-onnx-jni.so'
+          printf '%s\n' "$zip_list" | grep -q 'assets/kokoro/model.int8.onnx'
+          printf '%s\n' "$zip_list" | grep -q 'assets/kokoro/voices.bin'
+          printf '%s\n' "$zip_list" | grep -q 'assets/kokoro/lexicon-zh.txt'
+          printf '%s\n' "$zip_list" | grep -q 'assets/kokoro-bench/sentences.tsv'
+          native_summary="$(printf '%s\n' "$zip_list" | grep 'libsherpa-onnx-jni.so' || true)"
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$sdk_root"
           apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner -print -quit)"
@@ -74,11 +119,19 @@ jobs:
           fingerprint="$(printf '%s\n' "$cert_report" | awk -F': ' 'tolower($0) ~ /certificate sha-256 digest:/ { value=$NF; gsub(/[[:space:]\r]/, "", value); print value; exit }')"
           test -n "$fingerprint"
           printf 'Signing mode: %s\nSHA-256 certificate fingerprint: %s\n' "$ANDROID_SIGNING_MODE" "$fingerprint"
+          printf 'APK size: %s bytes (%s MiB)\n' "$apk_bytes" "$apk_mb"
+          printf 'Native libs:\n%s\n' "$native_summary"
           {
             echo '### Release APK'
             echo
             echo "- Signing mode: \`$ANDROID_SIGNING_MODE\`"
             echo "- SHA-256 certificate fingerprint: \`$fingerprint\`"
+            echo "- APK size: \`$apk_bytes\` bytes (\`${apk_mb} MiB\`)"
+            echo "- Kokoro runtime: real \`sherpa-onnx-static-link-onnxruntime-1.13.3.aar\` + \`kokoro-int8-multi-lang-v1_1\` verified inside APK"
+            echo "- Native libs:"
+            echo '```'
+            echo "$native_summary"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload release APK
         uses: actions/upload-artifact@v4
