@@ -139,7 +139,9 @@ class HomeFontScreenshotTest {
             dateNode == null -> "NOT_RUN (date line with '$DATE_PROBE' not on screen)"
             else -> {
                 val bounds = dateNode.boundsInRoot
-                val drawn = dateNode.config.get(SemanticsProperties.Text)?.firstOrNull().orEmpty()
+                // SemanticsProperties.Text holds AnnotatedStrings in Compose 1.7 (see Qa.stableTexts),
+                // so the string has to come out of .text, not of the element itself.
+                val drawn = dateNode.config[SemanticsProperties.Text].firstOrNull()?.text.orEmpty()
                 val w = bounds.width.toInt().coerceAtLeast(1)
                 val h = bounds.height.toInt().coerceAtLeast(1)
                 screenInk = inkRatioOfCrop(shot, bounds)
