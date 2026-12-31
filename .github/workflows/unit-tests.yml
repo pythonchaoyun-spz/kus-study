@@ -27,35 +27,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Run unit tests
-        run: |
-          # TEMPORARY diagnostics (revert after diagnosing): surface gradle/kotlin errors as
-          # check annotations, because the raw job log is not reachable from this workspace.
-          set +e
-          gradle testDebugUnitTest --no-daemon --console=plain 2>&1 | tee /tmp/ut.log
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            {
-              grep -E '^e: ' /tmp/ut.log | head -25
-              grep -E '^> Task .*(FAILED|error)' /tmp/ut.log | head -10
-              sed -n '/What went wrong/,/Try:/p' /tmp/ut.log | head -25
-              python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
-          for path in sorted(glob.glob("app/build/test-results/testDebugUnitTest/**/*.xml", recursive=True)):
-              try:
-                  root = ET.parse(path).getroot()
-              except Exception as e:
-                  print("unreadable xml %s: %s" % (path, e)); continue
-              for case in root.iter("testcase"):
-                  for bad in ("failure", "error"):
-                      for node in case.iter(bad):
-                          msg = " ".join((node.get("message") or node.text or "").split())[:400]
-                          print("FAILED %s.%s [%s] %s" % (case.get("classname"), case.get("name"), bad, msg))
-          PY
-            } | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-          fi
-          exit "$rc"
+        run: gradle testDebugUnitTest --no-daemon
       - name: Report unit test counts
         if: always()
         run: |

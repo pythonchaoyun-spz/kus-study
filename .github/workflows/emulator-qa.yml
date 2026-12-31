@@ -36,25 +36,6 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      # TEMPORARY diagnostics (revert after the follow-up is green): separates "the instrumented
-      # sources do not compile" from "a test failed", because the raw job log is unreachable from
-      # this workspace. Compiling the androidTest APK first also warms the cache for the runner.
-      - name: Compile instrumented test APK
-        run: |
-          set +e
-          gradle assembleDebugAndroidTest --console=plain > /tmp/at.log 2>&1
-          rc=$?
-          if [ "$rc" -ne 0 ]; then
-            grep -E '^e: |^> Task .*FAILED|^w: .*Unresolved' /tmp/at.log | head -30 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-            sed -n '/What went wrong/,/^\* Get more help/p' /tmp/at.log | head -20 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-          else
-            echo "androidTest sources compile OK"
-          fi
-          exit "$rc"
       - name: Run instrumented tests on native-size emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -72,35 +53,6 @@ jobs:
             adb shell wm density | grep -F 'Override density: 300'
             adb shell input keyevent 82
             gradle connectedDebugAndroidTest
-      # TEMPORARY diagnostics: the failing instrumented test names and their messages, as
-      # annotations, plus the home-font evidence gates when the report was produced.
-      - name: TEMP instrumented failure annotations
-        if: failure()
-        run: |
-          python3 - <<'PY'
-          import glob, os, xml.etree.ElementTree as ET
-          n = 0
-          for path in sorted(glob.glob("app/build/outputs/androidTest-results/**/*.xml", recursive=True)):
-              try:
-                  root = ET.parse(path).getroot()
-              except Exception:
-                  continue
-              for case in root.iter("testcase"):
-                  for bad in ("failure", "error"):
-                      for node in case.iter(bad):
-                          msg = " ".join((node.get("message") or node.text or "").split())[:700]
-                          print("::error::FAILED %s.%s :: %s" % (case.get("classname"), case.get("name"), msg))
-                          n += 1
-          if n == 0:
-              print("::error::no instrumented failure XML found: the run died before tests reported")
-          report = "app/build/outputs/androidTest-results/qa-artifacts/screenshots/home-wenkai-window.txt"
-          if os.path.isfile(report):
-              for line in open(report, encoding="utf-8"):
-                  if line.startswith(("gate_", "font_", "limit_", "ink_", "advance_")):
-                      print("::warning::home font evidence: " + line.rstrip())
-          else:
-              print("::warning::home-wenkai-window.txt was not produced")
-          PY
       # Every source @Test must have an executed, passing JUnit testcase.
       - name: Instrumented test pass-count gate
         if: always()
@@ -254,6 +206,15 @@ jobs:
               print("HOME_FONT_EVIDENCE")
               for key in sorted(wv):
                   print("  %s=%s" % (key, wv[key]))
+              # One-line identity of the face the homepage used, as a check annotation: the proof
+              # belongs where a reviewer looks, not only inside a downloaded artifact.
+              print("::notice::native UI font = %s (%s), %s bytes, sha256 %s, name table \"%s\", "
+                    "fallback_in_use=%s, gates: %s" % (
+                        wv.get("font_family_name"), wv.get("font_source"), wv.get("font_bytes"),
+                        wv.get("font_sha256"), wv.get("font_family_name"),
+                        wv.get("font_fallback_in_use"),
+                        ", ".join("%s=%s" % (k.split("_", 1)[1], wv.get(k)) for k in sorted(wv)
+                                  if k.startswith("gate_"))))
               for key in ("gate_asset_in_apk", "gate_family_name_is_kai",
                           "gate_theme_family_applied", "gate_screenshot_native"):
                   if wv.get(key) != "PASS":
