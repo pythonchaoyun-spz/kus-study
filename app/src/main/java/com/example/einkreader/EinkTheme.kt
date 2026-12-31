@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.LocalTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -38,6 +37,10 @@ fun EinkTheme(content: @Composable () -> Unit) {
         // (HomeTypography), not a platform generic. Text calls also pass it explicitly so a
         // Material3 default can never quietly reintroduce the system font.
         // Reader text itself is WebView CSS and unaffected by this local.
+        // LocalTextStyle is what androidx.compose.material3.Text defaults `style` to, so every
+        // Text in the subtree follows it. Components that instead read a Material type role
+        // (TextField's bodyLarge) do not — this app has exactly one OutlinedTextField, in the
+        // reader's dictionary lookup, and the shelf/reader chrome never goes through it.
         val shelfStyle = LocalTextStyle.current.copy(fontFamily = HomeTypography.family)
         SideEffect { NativeThemeEvidence.publish(shelfStyle) }
         CompositionLocalProvider(
@@ -74,7 +77,9 @@ fun EinkButton(text: String, modifier: Modifier = Modifier, selected: Boolean = 
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = when { !enabled -> Color(0xFFAAAAAA); selected -> Paper; else -> Ink }, fontSize = fontSize.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        // fontFamily is explicit, not inherited: an EinkButton label must be in the loaded 楷體
+        // even where a Material type role would otherwise win over LocalTextStyle.
+        Text(text, color = when { !enabled -> Color(0xFFAAAAAA); selected -> Paper; else -> Ink }, fontSize = fontSize.sp, fontWeight = FontWeight.Bold, fontFamily = HomeTypography.family, textAlign = TextAlign.Center)
     }
 }
 
