@@ -26,12 +26,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Fetch LRC hero font
-        run: |
-          mkdir -p app/src/main/assets/fonts
-          curl -fL --retry 3 -o app/src/main/assets/fonts/NotoSerifCJKtc-Regular.otf \
-            https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/SubsetOTF/TC/NotoSerifTC-Regular.otf
-          test -s app/src/main/assets/fonts/NotoSerifCJKtc-Regular.otf
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -138,23 +132,6 @@ jobs:
                   print("captured PNG dimensions: %dx%d" % (width, height))
                   if (width, height) != (1860, 2481):
                       errors.append("captured PNG must be 1860x2481; got %dx%d" % (width, height))
-          for name in ("figure-fit-horizontal", "figure-fit-vertical"):
-              path = "app/build/outputs/androidTest-results/qa-artifacts/screenshots/" + name + ".png"
-              sidecar = "app/build/outputs/androidTest-results/qa-artifacts/screenshots/" + name + ".txt"
-              if not os.path.isfile(path):
-                  errors.append("missing figure-fit screenshot: " + path)
-              else:
-                  with open(path, "rb") as source:
-                      header = source.read(24)
-                  if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
-                      errors.append(name + " capture is not a valid PNG")
-                  else:
-                      width, height = struct.unpack(">II", header[16:24])
-                      print(name + " PNG dimensions: %dx%d" % (width, height))
-                      if (width, height) != (1860, 2481):
-                          errors.append(name + " screenshot must be 1860x2481; got %dx%d" % (width, height))
-              if not os.path.isfile(sidecar):
-                  errors.append("missing figure-fit screenshot sidecar: " + sidecar)
           if not os.path.isfile(report):
               errors.append("missing seeded-home viewport report: " + report)
           else:

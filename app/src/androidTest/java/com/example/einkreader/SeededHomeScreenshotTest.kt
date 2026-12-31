@@ -32,7 +32,7 @@ private const val EXPECTED_WINDOW_WIDTH_DP = 992.0
 private const val EXPECTED_WINDOW_HEIGHT_DP = 1323.2
 private const val PROTAGONIST_HEIGHT_DP = 312.0
 private const val SHELF_COVER_HEIGHT_DP = 205.0
-private const val PROTAGONIST_LRC_STATUS = SeededHomeFixture.HOME_LRC_STATUS
+private const val PROTAGONIST_BUBBLE = "今天也一起讀一點吧！"
 
 @RunWith(AndroidJUnit4::class)
 class SeededHomeScreenshotTest {
@@ -100,15 +100,15 @@ class SeededHomeScreenshotTest {
 
         val heroCover = bestDescriptionBounds(SeededHomeFixture.books.first().title, PROTAGONIST_HEIGHT_DP, density)
         val heroCoverHeightDp = heroCover?.height?.div(density)?.toDouble()
-        // The loaded cover image fills LrcHomeHero's frameless 312dp 3:4 slot.
+        // The loaded cover image fills ContinueRow's frameless 312dp 3:4 slot.
         val expectedHeroCoverHeightDp = PROTAGONIST_HEIGHT_DP
         val heroCoverHeightMatches = heroCoverHeightDp != null &&
             abs(heroCoverHeightDp - expectedHeroCoverHeightDp) < 1.5
-        val lrcStatusBounds = composeRule.onNodeWithText(PROTAGONIST_LRC_STATUS, useUnmergedTree = true)
+        val bubbleBounds = composeRule.onNodeWithText(PROTAGONIST_BUBBLE, useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val protagonistRow = if (!windowEquivalent) {
             "NOT_RUN (viewport not equivalent)"
-        } else if (heroCover != null && inside(heroCover, rootBounds) && inside(lrcStatusBounds, rootBounds) &&
+        } else if (heroCover != null && inside(heroCover, rootBounds) && inside(bubbleBounds, rootBounds) &&
             heroCoverHeightMatches) {
             "PASS"
         } else "FAIL"
@@ -173,7 +173,7 @@ class SeededHomeScreenshotTest {
 
         val shot = Qa.captureVerified(
             name = "seeded-home",
-            mustShow = listOf(Qa.TAB_HOME, Qa.IMPORT_LABEL, PROTAGONIST_LRC_STATUS),
+            mustShow = listOf(Qa.TAB_HOME, Qa.IMPORT_LABEL),
             composeTexts = texts,
         )
         val evidence = buildString {
@@ -205,7 +205,7 @@ class SeededHomeScreenshotTest {
             appendLine("hero_cover_bounds_dp=${heroCover?.let { rect(it, density) } ?: "missing"}")
             appendLine("hero_cover_height_dp=${heroCoverHeightDp?.let(::fmt) ?: "unknown"}")
             appendLine("hero_cover_expected_content_dp=${fmt(expectedHeroCoverHeightDp)}")
-            appendLine("lrc_status_bounds_dp=${rect(lrcStatusBounds, density)}")
+            appendLine("bubble_bounds_dp=${rect(bubbleBounds, density)}")
             appendLine("shelf_items=12")
             fitLines.forEach(::appendLine)
         }

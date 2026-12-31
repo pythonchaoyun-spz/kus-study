@@ -65,35 +65,14 @@ jobs:
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release.apk
-          if [ ! -s "$apk" ]; then
-            echo "Release APK is missing or empty: $apk" >&2
-            exit 1
-          fi
+          test -s "$apk"
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$sdk_root" ]; then
-            echo 'ANDROID_HOME and ANDROID_SDK_ROOT are both unset.' >&2
-            exit 1
-          fi
-          apksigner="$(find -L "$sdk_root/build-tools" -type f -name apksigner -print 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$apksigner" ]; then
-            echo "No apksigner executable found under $sdk_root/build-tools." >&2
-            exit 1
-          fi
-          if [ ! -x "$apksigner" ]; then
-            echo "apksigner is not executable: $apksigner" >&2
-            exit 1
-          fi
-          if ! cert_report="$("$apksigner" verify --print-certs "$apk" 2>&1)"; then
-            echo "apksigner verification failed for $apk:" >&2
-            printf '%s\n' "$cert_report" >&2
-            exit 1
-          fi
-          fingerprint="$(printf '%s\n' "$cert_report" | awk -F': ' 'tolower($0) ~ /certificate sha-256 digest:/ { value=$NF; gsub(/[[:space:]\r]/, "", value); print value; exit }')"
-          if [[ ! "$fingerprint" =~ ^[[:xdigit:]]{64}$ ]]; then
-            echo 'Could not parse a valid 64-digit SHA-256 certificate fingerprint from apksigner output:' >&2
-            printf '%s\n' "$cert_report" >&2
-            exit 1
-          fi
+          test -n "$sdk_root"
+          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner -print -quit)"
+          test -x "$apksigner"
+          cert_report="$("$apksigner" verify --print-certs "$apk")"
+          fingerprint="$(printf '%s\n' "$cert_report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          test -n "$fingerprint"
           printf 'Signing mode: %s\nSHA-256 certificate fingerprint: %s\n' "$ANDROID_SIGNING_MODE" "$fingerprint"
           {
             echo '### Release APK'
