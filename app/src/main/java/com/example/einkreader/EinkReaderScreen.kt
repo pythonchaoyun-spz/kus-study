@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,7 +48,17 @@ import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.List
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.ViewWeek
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextRange
@@ -214,98 +225,65 @@ fun EinkReaderScreen(vm: ReaderViewModel) {
 private fun middleEllipsis(t: String): String =
     if (t.length <= 28) t else t.take(13) + "…" + t.takeLast(13)
 
-@Composable
-private fun PngButton(name: String, big: Boolean = false, small: Boolean = false, onClick: () -> Unit) {
-    val bmp = remember(name) { Icons59.map[name]?.let { b ->
-        val bytes = android.util.Base64.decode(b, android.util.Base64.DEFAULT)
-        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() } }
-    Box(Modifier.size(64.dp).border(2.dp, Ink).background(Paper)
-        .clickable(interactionSource = NoSource, indication = null) { onClick() }, contentAlignment = Alignment.Center) {
-        if (bmp != null) androidx.compose.foundation.Image(bmp, null, Modifier.size(if (big) 58.dp else if (small) 41.dp else 50.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-    }
-}
-
+/**
+ * Reader top bar. Every glyph is a Material icon vector (no base64 PNG bitmaps, no hand-drawn
+ * Canvas paths): they stay crisp at 300dpi E Ink and can all render at one shared glyph size.
+ *
+ * Layout: back arrow at the start, then the book title taking the slack, then the action icons
+ * pushed together and right-aligned. Previously the icons were separated by a weighted title and
+ * `spacedBy(8.dp)` at 64dp each, which spread them across the bar and made them look tiny.
+ */
 @Composable
 private fun TopBar(vm: ReaderViewModel, modifier: Modifier) {
     Row(
-        modifier.fillMaxWidth().background(Paper).border(2.dp, Ink).padding(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        modifier.fillMaxWidth().background(Paper).border(2.dp, Ink)
+            .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically,
     ) {
-        PngButton("back_arrow", small = true) { vm.closeBook() }
-        Text(middleEllipsis(vm.info?.title.orEmpty()), Modifier.weight(1f).clickable(interactionSource = NoSource, indication = null) { vm.showMessage(vm.info?.title.orEmpty()) }, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-        // Build 68 order (Ku): 目錄、方向、split、refresh、搜尋、齒輪、耳機
-        PngButton("toc") { vm.showToc = true; vm.showBars = false }
-        EinkIconButton(EinkIcons.BookmarkList,"書籤清單") { vm.loadBookmarks(); vm.showBookmarks=true; vm.showBars=false }
-        PngButton(when(vm.settings.writingMode){WritingModePref.VERTICAL->"dir_zhi";WritingModePref.HORIZONTAL->"dir_heng";WritingModePref.AUTO->"dir_yuan"}, big = true) { vm.cycleDirection() }
-        PngButton(when { vm.verticalNow -> "split_single_v"; vm.settings.twoColumn -> "split_dual"; else -> "split_single" }) {
+        // Build 68 order (Ku): 返回、書籤、目錄、方向、版面、重新整理、搜尋、設定
+        TopBarButton(Icons.AutoMirrored.Outlined.ArrowBack, "返回書架") { vm.closeBook() }
+        Text(
+            middleEllipsis(vm.info?.title.orEmpty()),
+            Modifier.weight(1f).clickable(interactionSource = NoSource, indication = null) { vm.showMessage(vm.info?.title.orEmpty()) }
+                .padding(horizontal = 4.dp),
+            color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
+        )
+        TopBarButton(Icons.Outlined.Bookmarks, "書籤清單") { vm.loadBookmarks(); vm.showBookmarks = true; vm.showBars = false }
+        TopBarButton(Icons.Outlined.List, "目錄") { vm.showToc = true; vm.showBars = false }
+        TopBarButton(directionIcon(vm.settings.writingMode), ToolbarRules.directionLabel(vm.settings.writingMode)) { vm.cycleDirection() }
+        TopBarButton(layoutIcon(vm.verticalNow, vm.settings.twoColumn), "版面") {
             if (vm.verticalNow) vm.showMessage("暫不支援雙開", transient = true)
             else vm.updateSettings { it.copy(twoColumn = !it.twoColumn) }
         }
-        PngButton("refresh") { vm.showBars = false; vm.fullRefresh() }
-        IconButton("search") { vm.stopTts(); vm.showSearch = true; vm.showBars = false }
-        PngButton("gear") { vm.showSettings = true; vm.showBars = false }
+        TopBarButton(Icons.Outlined.Refresh, "重新整理") { vm.showBars = false; vm.fullRefresh() }
+        TopBarButton(Icons.Outlined.Search, "搜尋") { vm.stopTts(); vm.showSearch = true; vm.showBars = false }
+        TopBarButton(Icons.Outlined.Settings, "設定") { vm.showSettings = true; vm.showBars = false }
     }
 }
 
-/** 朗讀 button: headphone glyph drawn with Canvas (no emoji font risk on BOOX),
- *  stays in the top bar next to 目錄/設定. */
+/** Toolbar buttons are borderless so the eight 56dp tap targets read as one tight group. */
 @Composable
-private fun IconButton(kind: String, selected: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.size(64.dp).border(2.dp, Ink).background(if (selected) Ink else Paper)
-        .clickable(interactionSource = NoSource, indication = null) { onClick() }, contentAlignment = Alignment.Center) {
-        androidx.compose.foundation.Canvas(Modifier.size(44.dp)) {
-            val c = if (selected) Paper else Ink; val st = 4.dp.toPx(); val w = size.width; val h = size.height
-            when (kind) {
-                "bookmark_list","bookmark_filled","bookmark" -> { val path=androidx.compose.ui.graphics.Path().apply{moveTo(w*.25f,h*.1f);lineTo(w*.75f,h*.1f);lineTo(w*.75f,h*.9f);lineTo(w*.5f,h*.68f);lineTo(w*.25f,h*.9f);close()}
-                    if(kind=="bookmark_filled")drawPath(path,c) else drawPath(path,c,style=androidx.compose.ui.graphics.drawscope.Stroke(st*0.55f));drawLine(c,androidx.compose.ui.geometry.Offset(w*.38f,h*.32f),androidx.compose.ui.geometry.Offset(w*.62f,h*.32f),st) }
-                "toc" -> for (i in 0..2) drawLine(c, androidx.compose.ui.geometry.Offset(w*.12f,h*(.28f+i*.22f)), androidx.compose.ui.geometry.Offset(w*.88f,h*(.28f+i*.22f)), st)
-                "gear" -> { drawCircle(c, w*.28f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(st))
-                    for (a in 0 until 8) { val r = a*Math.PI/4; drawLine(c,
-                        androidx.compose.ui.geometry.Offset(center.x+(Math.cos(r)*w*.34).toFloat(), center.y+(Math.sin(r)*h*.34).toFloat()),
-                        androidx.compose.ui.geometry.Offset(center.x+(Math.cos(r)*w*.46).toFloat(), center.y+(Math.sin(r)*h*.46).toFloat()), st) } }
-                "refresh" -> { drawArc(c, -40f, 300f, false, androidx.compose.ui.geometry.Offset(w*.14f,h*.14f),
-                    androidx.compose.ui.geometry.Size(w*.72f,h*.72f), style = androidx.compose.ui.graphics.drawscope.Stroke(st))
-                    drawLine(c, androidx.compose.ui.geometry.Offset(w*.86f,h*.30f), androidx.compose.ui.geometry.Offset(w*.86f,h*.10f), st)
-                    drawLine(c, androidx.compose.ui.geometry.Offset(w*.86f,h*.30f), androidx.compose.ui.geometry.Offset(w*.66f,h*.30f), st) }
-                "single" -> drawRect(c, androidx.compose.ui.geometry.Offset(w*.28f,h*.10f), androidx.compose.ui.geometry.Size(w*.44f,h*.80f), style = androidx.compose.ui.graphics.drawscope.Stroke(st))
-                "split" -> { drawRect(c, androidx.compose.ui.geometry.Offset(w*.06f,h*.10f), androidx.compose.ui.geometry.Size(w*.40f,h*.80f), style = androidx.compose.ui.graphics.drawscope.Stroke(st))
-                    drawRect(c, androidx.compose.ui.geometry.Offset(w*.54f,h*.10f), androidx.compose.ui.geometry.Size(w*.40f,h*.80f), style = androidx.compose.ui.graphics.drawscope.Stroke(st)) }
-                "search" -> { drawCircle(c, w*.30f, androidx.compose.ui.geometry.Offset(w*.42f,h*.42f), style = androidx.compose.ui.graphics.drawscope.Stroke(st))
-                    drawLine(c, androidx.compose.ui.geometry.Offset(w*.64f,h*.64f), androidx.compose.ui.geometry.Offset(w*.90f,h*.90f), st) }
-            }
-        }
-    }
+private fun TopBarButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    EinkIconButton(icon, description, bordered = false) { onClick() }
 }
 
-@Composable
-private fun HeadphoneButton(onClick: () -> Unit) {
-    Box(
-        Modifier.border(2.dp, Ink).background(Paper)
-            .clickable(interactionSource = NoSource, indication = null) { onClick() }
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        androidx.compose.foundation.Canvas(Modifier.size(36.dp)) {
-            val stroke = 2.2.dp.toPx()
-            // Headband arc
-            drawArc(
-                color = Ink, startAngle = 180f, sweepAngle = 180f, useCenter = false,
-                topLeft = androidx.compose.ui.geometry.Offset(this.size.width * 0.14f, this.size.height * 0.10f),
-                size = androidx.compose.ui.geometry.Size(this.size.width * 0.72f, this.size.height * 0.72f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
-            )
-            // Ear pads
-            val padW = this.size.width * 0.20f; val padH = this.size.height * 0.34f
-            drawRoundRect(Ink, topLeft = androidx.compose.ui.geometry.Offset(this.size.width * 0.06f, this.size.height * 0.46f),
-                size = androidx.compose.ui.geometry.Size(padW, padH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(padW / 2, padW / 2))
-            drawRoundRect(Ink, topLeft = androidx.compose.ui.geometry.Offset(this.size.width * 0.74f, this.size.height * 0.46f),
-                size = androidx.compose.ui.geometry.Size(padW, padH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(padW / 2, padW / 2))
-            // Mic boom
-            drawLine(Ink, androidx.compose.ui.geometry.Offset(this.size.width * 0.84f, this.size.height * 0.80f),
-                androidx.compose.ui.geometry.Offset(this.size.width * 0.60f, this.size.height * 0.94f), stroke)
-        }
+/**
+ * key -> Material vector lookups for the top bar. The rules themselves live in [ToolbarRules]
+ * (Compose-free, unit-tested in UiBatchOneTest); only the returned glyphs are Material icons, so
+ * the toolbar can no longer fall back to a base64 PNG or a hand-drawn Canvas path.
+ */
+internal fun directionIcon(pref: WritingModePref): ImageVector =
+    when (ToolbarRules.directionKey(pref)) {
+        "direction_vertical" -> Icons.Outlined.ArrowDownward
+        "direction_horizontal" -> Icons.AutoMirrored.Outlined.ArrowForward
+        else -> Icons.Outlined.BrightnessAuto
     }
-}
+
+internal fun layoutIcon(vertical: Boolean, twoColumn: Boolean): ImageVector =
+    when (ToolbarRules.layoutKey(vertical, twoColumn)) {
+        "layout_two_column" -> Icons.Outlined.ViewWeek
+        else -> Icons.Outlined.ViewColumn
+    }
 
 @Composable
 private fun TtsBar(vm: ReaderViewModel, modifier: Modifier) {
@@ -796,7 +774,6 @@ private fun TocOverlay(vm: ReaderViewModel) {
                 Text("目錄", Modifier.weight(1f), color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 EinkButton("關閉") { vm.showToc = false }
             }
-            Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.fillMaxSize().border(2.dp, Ink)) {
                 items(toc) { e ->
                     val cur = e.spineIndex == vm.chapter
@@ -817,18 +794,6 @@ private fun TocOverlay(vm: ReaderViewModel) {
     }
 }
 
-/** A settings row: the stepper plus ONE small reset glyph at its end (no separate reset buttons). */
-@Composable
-private fun ResettableStepper(
-    label: String, value: Float, range: ClosedFloatingPointRange<Float>, step: Float,
-    format: (Float) -> String, onReset: () -> Unit, onChange: (Float) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { LabeledStepper(label, value, range, step, format, onChange) }
-        EinkIconButton(Icons.Outlined.RestartAlt, "重設$label", bordered = false, glyphSize = EinkIconDefaults.GlyphSize / 2) { onReset() }
-    }
-}
-
 @Composable
 private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
     val s = vm.settings
@@ -845,16 +810,12 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                 Spacer(Modifier.width(8.dp))
                 EinkButton("完成", fontSize = 22, minHeight = 56) { vm.showSettings = false }
             }
-            // Factory defaults come from ReaderSettings itself (single source of truth, no literals here).
-            val factory = remember { ReaderSettings() }
-            ResettableStepper("字體大小", s.fontSizeSp, 14f..42f, 1f, { "${it.toInt()}sp" },
-                onReset = { vm.updateSettings { it.copy(fontSizeSp = factory.fontSizeSp) } }) { v -> vm.updateSettings { it.copy(fontSizeSp = v) } }
-            ResettableStepper("行距", s.lineHeight, 1.2f..2.6f, 0.05f, { "%.2f".format(it) },
-                onReset = { vm.updateSettings { it.copy(lineHeight = factory.lineHeight) } }) { v -> vm.updateSettings { it.copy(lineHeight = v) } }
-            ResettableStepper("字距", s.letterSpacingEm, 0f..0.3f, 0.01f, { "%.2f em".format(it) },
-                onReset = { vm.updateSettings { it.copy(letterSpacingEm = factory.letterSpacingEm) } }) { v -> vm.updateSettings { it.copy(letterSpacingEm = v) } }
-            ResettableStepper("邊距", s.marginDp.toFloat(), 16f..110f, 2f, { "${it.toInt()}dp" },
-                onReset = { vm.updateSettings { it.copy(marginDp = factory.marginDp) } }) { v -> vm.updateSettings { it.copy(marginDp = v.toInt()) } }
+            // No per-row reset affordances (Ku 2026-12: 不要每項都要按重設):
+            // 還原初始設定 at the bottom restores every value in one press.
+            LabeledStepper("字體大小", s.fontSizeSp, 14f..42f, 1f, { "${it.toInt()}sp" }) { v -> vm.updateSettings { it.copy(fontSizeSp = v) } }
+            LabeledStepper("行距", s.lineHeight, 1.2f..2.6f, 0.05f, { "%.2f".format(it) }) { v -> vm.updateSettings { it.copy(lineHeight = v) } }
+            LabeledStepper("字距", s.letterSpacingEm, 0f..0.3f, 0.01f, { "%.2f em".format(it) }) { v -> vm.updateSettings { it.copy(letterSpacingEm = v) } }
+            LabeledStepper("邊距", s.marginDp.toFloat(), 16f..110f, 2f, { "${it.toInt()}dp" }) { v -> vm.updateSettings { it.copy(marginDp = v.toInt()) } }
             LabeledStepper("點擊翻頁區寬度", s.tapZonePercent.toFloat(), 15f..45f, 1f, { "${it.toInt()}%" }) { v -> vm.updateSettings(rerender = false) { it.copy(tapZonePercent = v.toInt()) } }
 
             Text("朗讀方式", Modifier.padding(top = 6.dp, bottom = 2.dp), color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -907,6 +868,12 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                 EinkButton("使用", selected = s.useBookCss, fontSize = 22, minHeight = 56) { vm.updateSettings { it.copy(useBookCss = true) } }
                 EinkButton("忽略", selected = !s.useBookCss, fontSize = 22, minHeight = 56) { vm.updateSettings { it.copy(useBookCss = false) } }
             }
+            // Tell Ku when a slot names a face the APK does not actually contain
+            // (the CJK fonts are CI-fetched and gitignored).
+            vm.missingFontHint()?.let { hint ->
+                Text(hint, Modifier.fillMaxWidth().border(2.dp, Ink).padding(8.dp),
+                    color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FontCard(
                     modifier = Modifier.weight(1f),
@@ -916,8 +883,8 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                     fileName = s.customFontFile ?: "NotoSerifCJKtc-Regular.otf",
                     fontFile = vm.fontFile(s.customFontFile),
                     assetFonts = listOf("fonts/NotoSerifCJKtc-Regular.otf"),
+                    builtInPresent = vm.bundledFonts.serif,
                     onImport = { pickFont.launch(arrayOf("*/*")) },
-                    onReset = { vm.clearFont() },
                 )
                 FontCard(
                     modifier = Modifier.weight(1f),
@@ -927,8 +894,8 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                     fileName = s.customKaiFontFile ?: "TW-Kai-98_1.ttf",
                     fontFile = vm.fontFile(s.customKaiFontFile),
                     assetFonts = listOf("fonts/TW-Kai-98_1.ttf", "fonts/TW-Kai.ttf"),
+                    builtInPresent = vm.bundledFonts.kai,
                     onImport = { pickKaiFont.launch(arrayOf("*/*")) },
-                    onReset = { vm.clearFont(kai = true) },
                 )
             }
             if (confirmReset) {
@@ -938,31 +905,38 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                     EinkButton("不要", fontSize = 22, minHeight = 56) { confirmReset = false }
                 }
             } else {
-                EinkButton("還原初始設定", fontSize = 22, minHeight = 56) { confirmReset = true }
+                EinkButton(ReaderRules.SETTINGS_RESET_LABEL, fontSize = 22, minHeight = 56) { confirmReset = true }
             }
         }
     }
 }
 
-/** Font slot card (build 64): family name rendered in the font
- *  itself (NeoReader style, no 永和九年 preview line), file name in
- *  small type for reference, 匯入/重設 buttons equal full width with
- *  vertical spacing. Both cards share this composable, so 宋體/楷體
- *  can never drift apart in layout again. */
+/**
+ * Font slot card (build 64): family name rendered in the font
+ * itself (NeoReader style, no 永和九年 preview line), file name in
+ * small type for reference, one full-width 匯入 button. Both cards share this composable, so 宋體/楷體
+ * can never drift apart in layout again.
+ *
+ * [builtInPresent] = the bundled asset behind this slot actually ships in this APK. The CJK faces
+ * are fetched by CI and gitignored, so a hand-built debug APK has none; the card must then say
+ * 「系統字型」 instead of naming a face that is not loaded (Ku: 首頁/設定顯示宋體，實際是系統備援).
+ */
 @Composable
 private fun FontCard(modifier: Modifier, title: String, familyName: String,
                      fileName: String, fontFile: java.io.File?,
-                     assetFonts: List<String>,
-                     onImport: () -> Unit, onReset: () -> Unit) {
+                     assetFonts: List<String>, builtInPresent: Boolean,
+                     onImport: () -> Unit) {
     Column(modifier.border(1.dp, Ink).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         FontNameText(familyName, fontFile, assetFonts)
-        Text(fileName, color = Color(0xFF666666), fontSize = 22.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            EinkButton("匯入", Modifier.weight(1f), fontSize = 22, minHeight = 56) { onImport() }
-            EinkButton("重設", Modifier.weight(1f), fontSize = 22, minHeight = 56) { onReset() }
-        }
+        Text(
+            if (builtInPresent || fontFile != null) fileName else "$fileName（未隨 APK 打包，目前為系統字型）",
+            color = Color(0xFF666666), fontSize = 22.sp,
+        )
+        // One button only: restoring the built-in font is part of 還原初始設定,
+        // not a per-card reset.
+        EinkButton("匯入", Modifier.fillMaxWidth(), fontSize = 22, minHeight = 56) { onImport() }
     }
 }
 
@@ -1135,7 +1109,7 @@ private fun VoicesOverlay(vm: ReaderViewModel) {
     val listedAll = vm.listedChapterCharacters()
     val effectiveMode = vm.item?.let { if (ReaderRules.isEnglishLanguage(it.language)) NarrationMode.PURE else it.narrationMode } ?: NarrationMode.PURE
     val listed = if (effectiveMode==NarrationMode.PURE) listedAll.filter{it.character.name==vm.tts.narrator.name}.ifEmpty{listedAll.take(1)} else listedAll
-    // Capture auto-inferred defaults before any edit, for 重設.
+    // Capture auto-inferred defaults before any edit, for 全部重設.
     LaunchedEffect(t.currentChapterCharacters.toList()) {
         vm.captureCharacterDefaults(listed.map { it.character })
     }
@@ -1183,6 +1157,13 @@ private fun VoicesOverlay(vm: ReaderViewModel) {
             if (t.status.isNotBlank()) Text(t.status, color = Ink, fontSize = 22.sp, modifier = Modifier.padding(vertical = 6.dp))
             Text(t.engineInfo, color = Ink, fontSize = 22.sp, modifier = Modifier.border(1.dp, Ink).padding(10.dp))
             Text("只列目前章節真的說過話的有名角色與說書人；不確定是誰的對話用另一把說書人聲音（繁體曉曉／簡體曉臻），不列入此清單。說書人聲音保留，角色不會用到。以下可手動覆寫。", color = Ink, fontSize = 22.sp)
+            // ONE reset for the whole voice list (Ku 2026-12: 不要每項都要按重設).
+            // 還原初始設定 restores reading settings only, so this screen owns
+            // the only reset for character voices.
+            Spacer(Modifier.height(8.dp))
+            EinkButton(ReaderRules.VOICES_RESET_LABEL, Modifier.fillMaxWidth(), fontSize = 22, minHeight = 56) {
+                listed.forEach { vm.resetCharacter(it.character) }
+            }
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.fillMaxSize().border(2.dp, Ink)) {
                 items(listed,
@@ -1206,7 +1187,6 @@ private fun VoicesOverlay(vm: ReaderViewModel) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             EinkButton("聲音：${currentVoiceLabel(vm, c)}") { pickingFor = c.name }
                             EinkButton("試聽") { t.previewCharacter(c, entry.displayName) }
-                            EinkButton("重設") { vm.resetCharacter(c) }
                         }
                     }
                 }

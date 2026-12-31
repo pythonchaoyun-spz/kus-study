@@ -32,7 +32,15 @@ fun EinkTheme(content: @Composable () -> Unit) {
             surfaceVariant = Paper, onSurfaceVariant = Ink, outline = Ink,
         ),
     ) {
-        CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+        // One shelf font for every native surface (see EinkFonts): without this, Compose falls
+        // back to the device default UI font, which on Ku's BOOX rendered 首頁/書架 in a different
+        // typeface from the book text (the "homepage uses system Songti" report). Reader text itself
+        // is WebView CSS and unaffected by this local.
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides null,
+            LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = EinkFonts.Shelf),
+            content = content,
+        )
     }
 }
 

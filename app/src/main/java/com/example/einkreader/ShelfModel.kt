@@ -18,8 +18,8 @@ const val MAX_PAGE_BUTTONS = 7
 /** The only implemented sort mode: most recently opened first. */
 private const val SORT_RECENT = "recent"
 
-/** Badge text for a book that was never read. */
-private const val LABEL_NEW = "NEW"
+/** Badge text for a book that was never read. Shared by the shelf progress label and the cover badge. */
+internal const val LABEL_NEW = "NEW"
 
 /** Factor converting a 0..1 fraction to a percentage. */
 private const val PERCENT_FACTOR = 100

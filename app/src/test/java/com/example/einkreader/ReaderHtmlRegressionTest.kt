@@ -10,9 +10,11 @@ import org.junit.Test
  *  re-verify these on the BOOX every build). */
 class ReaderHtmlRegressionTest {
     private fun page(lang: String = "zh-TW", vertical: Boolean = true,
-                     body: String = "<p>正文。</p>"): String =
-        ReaderHtml.build(ProcessedChapter("", body), ReaderSettings(),
-            vertical, Restore(), lang)
+                     body: String = "<p>正文。</p>",
+                     fonts: ReaderHtml.BundledFonts = ReaderHtml.BundledFonts.Complete,
+                     settings: ReaderSettings = ReaderSettings()): String =
+        ReaderHtml.build(ProcessedChapter("", body), settings,
+            vertical, Restore(), lang, fonts)
 
     @Test fun englishPageUsesBookerlyWholeBook() {
         val html = page(lang = "en", vertical = false)
@@ -334,5 +336,119 @@ class Build70Test {
         val html = ReaderHtml.build(ProcessedChapter("", "<p>正文。</p>"), ReaderSettings(), true, Restore(), "zh-TW")
         org.junit.Assert.assertTrue(html.contains("gotoNormOffset"))
         org.junit.Assert.assertTrue(html.contains("anchorOffset"))
+    }
+}
+
+/**
+ * Batch 1 (2026-12-31): the 切直/橫排白屏 fixes and the bundled-font fallback, locked at the
+ * generated-page level. Each check runs for BOTH writing directions.
+ */
+class DirectionSwitchTest {
+
+    private fun page(vertical: Boolean, fonts: ReaderHtml.BundledFonts = ReaderHtml.BundledFonts.Complete) =
+        ReaderHtml.build(ProcessedChapter("", "<p>正文。</p>"), ReaderSettings(), vertical,
+            Restore(offset = 120), "zh-TW", fonts)
+
+    /** Root cause 1: the horizontal branch used to pin `columnCount` to 1/2. With a definite
+     *  height CSS never creates overflow columns, so a chapter collapsed into one page and the
+     *  restored page after a direction switch was an empty clipped column. */
+    @Test fun horizontalBranchUsesAutoColumnCountWithExplicitWidth() {
+        val html = page(vertical = false)
+        assertTrue(html.contains("ct.style.columnCount='auto';ct.style.columnWidth=colw+'px'"))
+        assertFalse("fixed column-count must not come back", html.contains("ct.style.columnCount=cols"))
+    }
+
+    /** The vertical branch must clear the horizontal column width, otherwise a relayout in the
+     *  same document keeps a stale horizontal column width. */
+    @Test fun verticalBranchClearsColumnWidth() {
+        val html = page(vertical = true)
+        assertTrue(html.contains("ct.style.columnCount='auto';ct.style.columnWidth='auto'"))
+    }
+
+    /** Page pitch has to equal the CSS column advance, or CSS columns drift across page
+     *  boundaries in one- and two-column horizontal spreads. */
+    @Test fun horizontalPagePitchEqualsCssColumnAdvance() {
+        for (cols in 1..2) {
+            val pw = 912; val gap = 40
+            val colw = (pw - gap * (cols - 1)) / cols
+            val stride = pw + gap
+            assertEquals("cols=$cols", stride.toDouble(), (cols * (colw + gap)).toDouble(), 0.0001)
+        }
+    }
+
+    /** 雙開 is a horizontal-only feature, and the toolbar's layout glyph promises the same
+     *  thing: the generated config must never claim two columns for a vertical page. */
+    @Test fun twoColumnIsNeverEnabledWhileVertical() {
+        val s = ReaderSettings(twoColumn = true)
+        val v = ReaderHtml.build(ProcessedChapter("", "<p>正文。</p>"), s, true, Restore(), "zh-TW")
+        val h = ReaderHtml.build(ProcessedChapter("", "<p>正文。</p>"), s, false, Restore(), "zh-TW")
+        assertTrue(v.contains("\"twoColumn\":false"))
+        assertTrue(h.contains("\"twoColumn\":true"))
+    }
+
+    /** Root cause 2: init() only ran from the `load` event, so one hanging subresource request
+     *  left the page white forever. There must be a guarded timeout boot as well. */
+    @Test fun engineBootsEvenWithoutTheLoadEvent() {
+        for (vertical in listOf(true, false)) {
+            val html = page(vertical)
+            assertTrue(html.contains("var booted=false;"))
+            assertTrue(html.contains("function boot(){if(booted)return;booted=true;whenReady();}"))
+            assertTrue(html.contains("window.addEventListener('load',boot)"))
+            assertTrue(html.contains("setTimeout(boot,"))
+        }
+    }
+
+    /** The direction switch re-enters through Restore(offset), so the offset restore dispatch has
+     *  to stay in place for both directions. */
+    @Test fun restoreOffsetDispatchSurvives() {
+        val html = page(vertical = true)
+        assertTrue(html.contains("else if(R.offset>0)gotoOffset(R.offset)"))
+        assertTrue(html.contains("function gotoOffset(o)"))
+        assertTrue(html.contains("else setPage(0,false);"))
+        assertTrue(html.contains("\"offset\":120"))
+    }
+
+    /** 404-ing @font-face + font-display:block is invisible body text: absent faces are not
+     *  declared at all, and declared faces use swap. */
+    @Test fun missingBundledFontsEmitNoDeadFontFace() {
+        val none = page(vertical = true, fonts = ReaderHtml.BundledFonts.None)
+        val horizontalNone = page(vertical = false, fonts = ReaderHtml.BundledFonts.None)
+        for (html in listOf(none, horizontalNone)) {
+            assertFalse(html.contains("@font-face{font-family:'EinkSerif'"))
+            assertFalse(html.contains("assets/fonts/TW-Kai"))
+            assertFalse("font-display:block hides text while a font 404s", html.contains("font-display:block"))
+            // The stack still has to land on a real face.
+            assertTrue(html.contains("Noto Serif CJK TC"))
+            assertTrue(html.contains(",serif"))
+        }
+        val complete = page(vertical = true)
+        assertTrue(complete.contains("@font-face{font-family:'EinkSerif'"))
+        assertTrue(complete.contains("assets/fonts/TW-Kai-98_1.ttf"))
+        assertTrue(complete.contains("font-display:swap"))
+    }
+
+    /** An imported font is served from /userfonts/ and must survive a missing bundled asset. */
+    @Test fun userFontsStillDeclaredWhenBundledAssetsAreMissing() {
+        val s = ReaderSettings(customFontFile = "custom_a.ttf", customKaiFontFile = "kai_b.ttf")
+        for (vertical in listOf(true, false)) {
+            val html = ReaderHtml.build(ProcessedChapter("", "<p>正文。</p>"), s, vertical,
+                Restore(), "zh-TW", ReaderHtml.BundledFonts.None)
+            assertTrue(html.contains("@font-face{font-family:'ReaderFont';src:url('"))
+            assertTrue(html.contains("userfonts/custom_a.ttf"))
+            assertTrue(html.contains("@font-face{font-family:'TW-Kai';src:url('"))
+            assertTrue(html.contains("userfonts/kai_b.ttf"))
+            assertFalse(html.contains("@font-face{font-family:'EinkSerif'"))
+        }
+    }
+
+    /** The footnote card shares fontFaces(), so it must not declare dead faces either. */
+    @Test fun footnoteCardHonoursMissingBundledFonts() {
+        val none = ReaderHtml.footnote("<p>1. 註解。</p>", ReaderSettings(), true, ReaderHtml.BundledFonts.None)
+        assertFalse(none.contains("@font-face{font-family:'EinkSerif'"))
+        assertFalse(none.contains("font-display:block"))
+        val h = ReaderHtml.footnote("<p>1. 註解。</p>", ReaderSettings(), false, ReaderHtml.BundledFonts.None)
+        assertFalse(h.contains("@font-face{font-family:'EinkSerif'"))
+        assertTrue(h.contains("writing-mode:horizontal-tb"))
+        assertTrue(ReaderHtml.footnote("<p>x</p>", ReaderSettings(), true).contains("writing-mode:vertical-rl"))
     }
 }

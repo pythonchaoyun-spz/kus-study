@@ -355,6 +355,32 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val fontsDir = File(app.filesDir, "fonts").apply { mkdirs() }
 
+    /**
+     * Which bundled CJK faces are really inside `assets/fonts/`.
+     *
+     * The reader ships 思源宋體 (NotoSerifCJKtc-Regular.otf) and 全字庫正楷體 (TW-Kai-98_1.ttf),
+     * but CI downloads both and `.gitignore` keeps them out of the repo, so a debug build made
+     * straight from a checkout has an empty `assets/fonts/`. [ReaderHtml] must then skip those
+     * `@font-face` rules (a dead rule + `font-display:block` = invisible body text) and the settings
+     * panel must say so instead of pretending the face is active.
+     */
+    val bundledFonts: ReaderHtml.BundledFonts by lazy {
+        ReaderHtml.bundledFontsFrom(
+            runCatching { app.assets.list("fonts")?.toList().orEmpty() }.getOrNull() ?: emptyList()
+        )
+    }
+
+    /** Non-null when a built-in face is absent: shown in the settings panel above the font cards. */
+    fun missingFontHint(): String? {
+        val f = bundledFonts
+        return when {
+            f.serif && f.kai -> null
+            !f.serif && !f.kai -> "缺少內建字型（assets/fonts/ 為空）：請依 README 執行 CI 的 Fetch fonts 步驟，目前改用系統字型"
+            !f.serif -> "缺少內建宋體 NotoSerifCJKtc-Regular.otf：正文改用系統字型"
+            else -> "缺少內建楷體 TW-Kai-98_1.ttf：引文／圖說改用系統字型"
+        }
+    }
+
     val assetLoader: WebViewAssetLoader = WebViewAssetLoader.Builder()
         .setDomain("appassets.androidplatform.net")
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(app))
@@ -922,7 +948,7 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         val processed = cjk.process(doc, vertical, s.chineseMode, s.useBookCss)
         // Custom CSS import removed in build 64 (Ku not using it):
         // no applying path remains, so no hidden state can take effect.
-        val html = ReaderHtml.build(processed, s, vertical, r, inf.language)
+        val html = ReaderHtml.build(processed, s, vertical, r, inf.language, bundledFonts)
         val dir = path.substringBeforeLast('/', "")
         val base = ReaderHtml.ORIGIN + "/epub/" + if (dir.isEmpty()) "" else "$dir/"
         return PageLoad(html, base, ++token, vertical, chapterLang)

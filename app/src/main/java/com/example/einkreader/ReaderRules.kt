@@ -673,4 +673,21 @@ object ReaderRules {
     fun mediaPlaybackWatchdogMs(durationMs: Int, text: String, effectiveRate: Float = 1f): Long =
         if (durationMs > 0) maxOf(10_000L, durationMs.toLong() + 6_000L)
         else playbackWatchdogMs(text, effectiveRate)
+
+    /**
+     * Reset policy (batch 1, 2026-12-31). Ku: 每項都要一個重設太累 — restore everything in one
+     * press instead. The settings panel therefore has exactly one reset (還原初始設定 ->
+     * [ReaderSettings]); the font cards and every stepper lost theirs. The voice list is a separate
+     * surface that 還原初始設定 deliberately does not touch (books, progress and character voices
+     * survive it), so it owns the only other reset, and it too is one group-level button.
+     *
+     * The captions live here so a UI file cannot quietly reintroduce a per-row 重設 button:
+     * [isGroupResetLabel] is what the buttons render from.
+     */
+    const val SETTINGS_RESET_LABEL = "還原初始設定"
+    const val VOICES_RESET_LABEL = "全部重設"
+
+    /** True only for the two group-level reset captions. */
+    fun isGroupResetLabel(label: String): Boolean =
+        label == SETTINGS_RESET_LABEL || label == VOICES_RESET_LABEL
 }

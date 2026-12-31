@@ -37,6 +37,10 @@ private val PlaceholderVerticalPadding = 20.dp
 private val PlaceholderAuthorSpacing = 8.dp
 private val ProgressHeight = 9.dp
 private val ProgressTrackGray = Color(0xFFAAAAAA)
+private val BadgeInset = 5.dp
+private val BadgePaddingH = 6.dp
+private val BadgePaddingV = 2.dp
+private const val BADGE_TEXT_SP = 13
 private const val PLACEHOLDER_TITLE_MAX_LINES = 5
 private const val PLACEHOLDER_AUTHOR_MAX_LINES = 2
 private const val PLACEHOLDER_AUTHOR_SCALE = 0.75f
@@ -58,10 +62,12 @@ internal fun TileCover(vm: ReaderViewModel, book: LibraryItem, modifier: Modifie
             val fraction = if (total > 0 && !ReaderRules.isUnreadBook(book.lastOpenedAt)) {
                 ((book.chapter + 1).toFloat() / total).coerceIn(0f, 1f).coerceAtLeast(0.015f)
             } else 0f
+            val unread = ReaderRules.isUnreadBook(book.lastOpenedAt)
             if (book.coverFile.isEmpty() || bitmap == null) {
                 Box(Modifier.fillMaxSize()) {
                     CoverPlaceholder(book, titleSizeSp)
                     ShelfProgress(fraction, Modifier.align(Alignment.BottomCenter))
+                    if (unread) NewBadge(Modifier.align(Alignment.TopStart))
                 }
             } else {
                 val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -75,9 +81,36 @@ internal fun TileCover(vm: ReaderViewModel, book: LibraryItem, modifier: Modifie
                         contentScale = ContentScale.Fit,
                     )
                     ShelfProgress(fraction, Modifier.align(Alignment.BottomCenter))
+                    if (unread) NewBadge(Modifier.align(Alignment.TopStart))
                 }
             }
         }
+    }
+}
+
+/**
+ * "尚未讀過" marker: a flat, small solid-ink block pinned to the cover's top-left corner.
+ *
+ * Deliberately not a diagonal corner ribbon: a rotated 120dp band is cropped by the tile bounds
+ * on the 1860x2481 E Ink panel, smears on a 1-bit refresh, and covers the top of the cover art.
+ * No rotation, no translucency, no shadow.
+ */
+@Composable
+private fun NewBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .padding(BadgeInset)
+            .background(Ink)
+            .padding(horizontal = BadgePaddingH, vertical = BadgePaddingV),
+    ) {
+        Text(
+            text = LABEL_NEW,
+            color = Paper,
+            fontSize = BADGE_TEXT_SP.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = (BADGE_TEXT_SP * LINE_HEIGHT_RATIO).sp,
+            maxLines = 1,
+        )
     }
 }
 
@@ -107,6 +140,7 @@ private fun CoverPlaceholder(book: LibraryItem, titleSizeSp: Int) {
             fontSize = titleSizeSp.sp,
             lineHeight = (titleSizeSp * LINE_HEIGHT_RATIO).sp,
             fontWeight = FontWeight.Bold,
+            fontFamily = EinkFonts.Shelf,
             textAlign = TextAlign.Center,
             maxLines = PLACEHOLDER_TITLE_MAX_LINES,
             overflow = TextOverflow.Ellipsis,
@@ -118,6 +152,7 @@ private fun CoverPlaceholder(book: LibraryItem, titleSizeSp: Int) {
                 color = Ink,
                 fontSize = authorSizeSp.sp,
                 lineHeight = (authorSizeSp * LINE_HEIGHT_RATIO).sp,
+                fontFamily = EinkFonts.Shelf,
                 textAlign = TextAlign.Center,
                 maxLines = PLACEHOLDER_AUTHOR_MAX_LINES,
                 overflow = TextOverflow.Ellipsis,
