@@ -58,7 +58,12 @@ class HomeFontTest {
     // ---------------- identity check ----------------
 
     @Test fun kaiNameMatcherAcceptsTheRealFaceNames() {
-        for (name in listOf("TW-Kai", "TW-Kai-98_1", "全字庫正楷體", "LXGW WenKai", "霞鶩文楷", "KaiTi", "楷体_GB2312")) {
+        // Real name-table id 1 strings, including versioned and suffixed ones: the matcher must be
+        // a substring test, because Regex.matches would reject every one of these except "TW-Kai".
+        for (name in listOf(
+            "TW-Kai", "TW-Kai-98_1", "TW-Kai-98_1 (TrueType)", "全字庫正楷體",
+            "全字庫正楷體 (TrueType)", "LXGW WenKai", "霞鶩文楷", "KaiTi", "楷体_GB2312",
+        )) {
             assertTrue("'$name' should count as a 楷體 face", EinkFonts.looksLikeKai(name))
         }
     }

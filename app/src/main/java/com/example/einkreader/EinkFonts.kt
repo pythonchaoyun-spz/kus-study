@@ -59,10 +59,14 @@ object EinkFonts {
      *
      * A `createFromAsset` call that fails on Android can hand back a usable-but-not-our-font
      * typeface, so loading must be *verified* by the name the file reports rather than trusted.
+     *
+     * Substring, not full-match, on purpose: name-table id 1 carries display strings such as
+     * `TW-Kai-98_1`, `LXGW WenKai` or `全字庫正楷體 (TrueType)`, none of which equal the pattern.
      */
     fun looksLikeKai(familyName: String?): Boolean =
-        familyName != null && KAI_NAME.matches(familyName)
+        familyName != null && KAI_NAME.containsMatchIn(familyName)
 
+    /** 全字庫正楷體 / 霞鶩文楷 / Windows KaiTi. Deliberately excludes 宋體/Sung and serif aliases. */
     private val KAI_NAME = Regex("TW.?Kai|WenKai|Wen Kai|文楷|正楷|楷體|楷体|KaiTi|Kaiti", RegexOption.IGNORE_CASE)
 
     /**
