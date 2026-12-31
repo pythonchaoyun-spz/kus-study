@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LocalTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,16 +34,30 @@ fun EinkTheme(content: @Composable () -> Unit) {
             surfaceVariant = Paper, onSurfaceVariant = Ink, outline = Ink,
         ),
     ) {
-        // One shelf font for every native surface (see EinkFonts): without this, Compose falls
-        // back to the device default UI font, which on Ku's BOOX rendered 首頁/書架 in a different
-        // typeface from the book text (the "homepage uses system Songti" report). Reader text itself
-        // is WebView CSS and unaffected by this local.
+        // One native UI typeface for every Compose surface: the loaded Wenkai/楷體 file
+        // (HomeTypography), not a platform generic. Text calls also pass it explicitly so a
+        // Material3 default can never quietly reintroduce the system font.
+        // Reader text itself is WebView CSS and unaffected by this local.
+        val shelfStyle = LocalTextStyle.current.copy(fontFamily = HomeTypography.family)
+        SideEffect { NativeThemeEvidence.publish(shelfStyle) }
         CompositionLocalProvider(
             LocalRippleConfiguration provides null,
-            LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = EinkFonts.Shelf),
+            LocalTextStyle provides shelfStyle,
             content = content,
         )
     }
+}
+
+/**
+ * Records the [TextStyle] [EinkTheme] actually published, so the instrumented gate can assert that
+ * the theme hands the loaded Wenkai family to the UI instead of trusting a code reading.
+ * Written after composition (SideEffect) and read only by tests — nothing recomposes on it.
+ */
+object NativeThemeEvidence {
+    var textStyle by mutableStateOf<TextStyle?>(null)
+        private set
+
+    internal fun publish(style: TextStyle) { textStyle = style }
 }
 
 /** Bordered, ripple-less button. [selected] inverts to white-on-black. */

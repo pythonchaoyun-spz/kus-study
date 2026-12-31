@@ -17,6 +17,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemNavBar()
+        // The shelf renders in the bundled 楷體 (Wenkai) file, not a generic platform serif.
+        vm.startHomeFont()
         setContent {
             EinkTheme {
                 if (vm.info == null) LibraryHomeScreen(vm) else EinkReaderScreen(vm)

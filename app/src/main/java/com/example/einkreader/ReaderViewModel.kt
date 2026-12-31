@@ -370,6 +370,21 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /**
+     * Load the native UI 楷體 (Wenkai) face for the Compose surfaces.
+     *
+     * Called from `MainActivity.onCreate` and again whenever the 楷體 slot changes, so the shelf
+     * follows the same file the reader WebView is using. Asynchronous and idempotent; falls back to
+     * `EinkFonts.Source.PlatformFallback` when the file is not in the APK (see [HomeTypography]).
+     */
+    fun startHomeFont() {
+        // At the library the current settings ARE the library defaults (closeBook re-applies
+        // them); while a book is open the shelf must keep following the library-level slot,
+        // never one book's private 楷體 override.
+        val kai = if (info == null) settings.customKaiFontFile else globalSettings.customKaiFontFile
+        HomeTypography.load(app, viewModelScope, kai)
+    }
+
     /** Non-null when a built-in face is absent: shown in the settings panel above the font cards. */
     fun missingFontHint(): String? {
         val f = bundledFonts
@@ -817,6 +832,7 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         book?.close(); book = null; item = null
         // Back at the library: edits there target the global defaults again, never the closed book.
         settings = globalSettings
+        startHomeFont() // and the shelf font follows the library-level 楷體 slot again
         bookmarks = emptyList()
     }
 
@@ -1444,11 +1460,11 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         runCatching {
             fontsDir.listFiles()?.filter { it.name.startsWith(if (kai) "kai_" else "custom_") }?.forEach { it.delete() }
             app.contentResolver.openInputStream(uri)!!.use { i -> File(fontsDir, name).outputStream().use { o -> i.copyTo(o) } }
-        }.onSuccess { withContext(Dispatchers.Main) { updateSettings { if (kai) it.copy(customKaiFontFile = name) else it.copy(customFontFile = name) } } }
+        }.onSuccess { withContext(Dispatchers.Main) { updateSettings { if (kai) it.copy(customKaiFontFile = name) else it.copy(customFontFile = name) }; startHomeFont() } }
             .onFailure { message = "字體匯入失敗" }
     }
 
-    fun clearFont(kai: Boolean = false) { fontsDir.listFiles()?.filter { it.name.startsWith(if (kai) "kai_" else "custom_") }?.forEach { it.delete() }; updateSettings { if (kai) it.copy(customKaiFontFile = null) else it.copy(customFontFile = null) } }
+    fun clearFont(kai: Boolean = false) { fontsDir.listFiles()?.filter { it.name.startsWith(if (kai) "kai_" else "custom_") }?.forEach { it.delete() }; updateSettings { if (kai) it.copy(customKaiFontFile = null) else it.copy(customFontFile = null) }; startHomeFont() }
 
 
     // ------------------------------------------------------------------ E Ink full refresh

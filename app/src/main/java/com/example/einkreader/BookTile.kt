@@ -58,7 +58,7 @@ internal fun BookTile(
             color = Ink,
             fontSize = TITLE_TEXT_SP.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = EinkFonts.Shelf,
+            fontFamily = HomeTypography.family,
             textAlign = TextAlign.Center,
             maxLines = 1,
         )
