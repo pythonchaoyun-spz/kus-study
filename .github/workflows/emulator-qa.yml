@@ -26,6 +26,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Fetch OpenCC dictionaries for mixed-script emulator probes
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/opencc
+          for f in TSCharacters TSPhrases; do
+            curl -fL --retry 3 -o "app/src/main/assets/opencc/$f.txt" \
+              "https://raw.githubusercontent.com/BYVoid/OpenCC/master/data/dictionary/$f.txt"
+          done
+          test -s app/src/main/assets/opencc/TSCharacters.txt
+          test -s app/src/main/assets/opencc/TSPhrases.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -38,10 +48,17 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 4096M
           disable-animations: true
           # Each line below is run as its own command by the emulator runner.
           script: |
             timeout 120 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+            adb shell settings put global hide_error_dialogs 1 || exit $?
+            test "$(adb shell settings get global hide_error_dialogs | tr -d '\r')" = 1 && echo "hide_error_dialogs=1 (verified)"
+            launcher=com.google.android.apps.nexuslauncher; packages=$(adb shell pm list packages "$launcher") || exit $?; if echo "$packages" | grep -Fq "package:$launcher"; then adb shell pm enable --user 0 "$launcher" || exit $?; enabled=$(adb shell pm list packages -e "$launcher") || exit $?; echo "$enabled" | grep -Fq "package:$launcher" || exit $?; echo "launcher_state=enabled-user (verified)"; else echo "launcher=$launcher absent; no disable applied"; fi
+            adb shell settings put global stay_on_while_plugged_in 7 || exit $?
+            value=$(adb shell settings get global stay_on_while_plugged_in | tr -d '\r') || exit $?; echo "stay_on_while_plugged_in=$value"
             adb shell wm size 1860x2481
             adb shell wm density 300
             adb shell wm size | grep -F 'Override size: 1860x2481'

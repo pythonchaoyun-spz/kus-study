@@ -304,7 +304,8 @@ object Qa {
         val deadline = start + UI_READY_TIMEOUT_MS
         var dismissedHere = 0
         var raised = 0
-        var nextRaiseAt = start + RAISE_INTERVAL_MS
+        // Do not leave the launcher in front while its ANR dialog is recurring; later raises remain bounded.
+        var nextRaiseAt = start
         var last: Look? = null
         while (true) {
             val l = look()
