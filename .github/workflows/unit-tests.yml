@@ -27,7 +27,22 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Run unit tests
-        run: gradle testDebugUnitTest --no-daemon
+        run: |
+          # TEMPORARY diagnostics (revert after diagnosing): surface gradle/kotlin errors as
+          # check annotations, because the raw job log is not reachable from this workspace.
+          set +e
+          gradle testDebugUnitTest --no-daemon --console=plain 2>&1 | tee /tmp/ut.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            {
+              grep -E '^e: ' /tmp/ut.log | head -25
+              grep -E '^> Task .*(FAILED|error)' /tmp/ut.log | head -10
+              sed -n '/What went wrong/,/Try:/p' /tmp/ut.log | head -25
+            } | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
+          exit "$rc"
       - name: Report unit test counts
         if: always()
         run: |
