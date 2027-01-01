@@ -24,25 +24,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # Same commands developers run locally (scripts/fetch-assets.sh), so the asset set can
+      # never differ between CI and a local build. TW-Kai-98_1.ttf is 全字庫正楷體 (Wenkai):
+      # the reader's @font-face 'TW-Kai' AND the native UI typeface in HomeTypography.
       - name: Fetch fonts and OpenCC dictionaries
-        run: |
-          set -euo pipefail
-          mkdir -p app/src/main/assets/fonts app/src/main/assets/opencc
-          curl -fL --retry 3 -o app/src/main/assets/fonts/NotoSerifCJKtc-Regular.otf \
-            https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Serif/SubsetOTF/TC/NotoSerifTC-Regular.otf
-          curl -fL --retry 3 -o /tmp/Fonts_Kai.zip \
-            https://www.cns11643.gov.tw/opendata/Fonts_Kai.zip
-          unzip -o -j /tmp/Fonts_Kai.zip '*/TW-Kai-98_1.ttf' 'TW-Kai-98_1.ttf' \
-            -d app/src/main/assets/fonts/ || \
-          unzip -o -j /tmp/Fonts_Kai.zip '*TW-Kai-98_1.ttf' \
-            -d app/src/main/assets/fonts/
-          for f in STCharacters STPhrases TSCharacters TSPhrases; do
-            curl -fL --retry 3 -o "app/src/main/assets/opencc/$f.txt" \
-              "https://raw.githubusercontent.com/BYVoid/OpenCC/master/data/dictionary/$f.txt"
-          done
-          test -s app/src/main/assets/fonts/NotoSerifCJKtc-Regular.otf
-          test -s app/src/main/assets/fonts/TW-Kai-98_1.ttf
-          test -s app/src/main/assets/opencc/STPhrases.txt
+        run: bash scripts/fetch-assets.sh all
       - name: Configure optional continuity signing
         env:
           ANDROID_SIGNING_KEY_B64: ${{ secrets.ANDROID_SIGNING_KEY_B64 }}
@@ -118,10 +104,50 @@ jobs:
             echo "- Signing mode: \`$ANDROID_SIGNING_MODE\`"
             echo "- SHA-256 certificate fingerprint: \`$fingerprint\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      # Proof that the Wenkai/楷體 file the UI loads is really inside the shipped artifact:
+      # lists the packaged asset entries and hashes the font as stored in the APK, then fails
+      # the build if either face is missing. The manifest ships beside the APK.
+      - name: Audit font assets packaged inside the release APK
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          manifest=app/build/outputs/apk/release/apk-asset-manifest.txt
+          {
+            echo "release apk: $apk"
+            echo "release apk bytes: $(stat -c %s "$apk")"
+            echo "release apk sha256: $(sha256sum "$apk" | awk '{print $1}')"
+            echo
+            echo "== packaged asset entries (bytes  name) =="
+            unzip -l "$apk" | awk '/assets\/(fonts|opencc)\// {print $1 "  " $4}'
+            echo
+          } > "$manifest"
+          status=0
+          for entry in assets/fonts/TW-Kai-98_1.ttf assets/fonts/NotoSerifCJKtc-Regular.otf; do
+            if unzip -Z1 "$apk" | grep -qxF "$entry"; then
+              size=$(unzip -l "$apk" | awk -v e="$entry" '$4==e {print $1; exit}')
+              sha=$(unzip -p "$apk" "$entry" | sha256sum | awk '{print $1}')
+              echo "packaged: $entry bytes=$size sha256=$sha" | tee -a "$manifest"
+            else
+              echo "MISSING from release APK: $entry" | tee -a "$manifest" >&2
+              status=1
+            fi
+          done
+          echo "native UI Wenkai entry: $(grep -c 'TW-Kai-98_1.ttf' "$manifest") manifest line(s)"
+          cat "$manifest"
+          {
+            echo '### Fonts packaged in the release APK'
+            echo '```'
+            cat "$manifest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
           name: kus-study-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/apk-asset-manifest.txt
           if-no-files-found: error
           retention-days: 30

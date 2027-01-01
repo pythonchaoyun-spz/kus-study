@@ -111,7 +111,7 @@ body.v #content [data-eink-fit] img{width:var(--fig-img-w,100%)!important;height
     private val JS = """
 (function(){
 var C=window.CFG,vp=document.getElementById('vp'),ct=document.getElementById('content');
-var page=0,total=1,pw=0,ph=0,gap=0,stride=0,nodes=[],ready=false,starts=[0],colEdges=[],pageWidths=[],hintPages={},boundaryIntervals=[],figCentres={};
+var page=0,total=1,pw=0,ph=0,gap=0,stride=0,colw=0,nodes=[],ready=false,starts=[0],colEdges=[],pageWidths=[],hintPages={},boundaryIntervals=[],figCentres={};
 var lastHl=null,searchHl=null,coverImg=null;
 function normalizeBrackets(){var w=document.createTreeWalker(ct,NodeFilter.SHOW_TEXT);var n;while(n=w.nextNode()){if(n.nodeValue.indexOf('\uFE5D')>=0||n.nodeValue.indexOf('\uFE5E')>=0)n.nodeValue=n.nodeValue.replace(/\uFE5D/g,'\u3014').replace(/\uFE5E/g,'\u3015')}}
 // Footnote markers: the book's marker text is rendered AS WRITTEN (①..㊿, "[51]",
@@ -145,9 +145,19 @@ function layout(){
  vp.style.left=Math.round((W-pw)/2)+'px';vp.style.top=Math.round((H-ph)/2)+'px';vp.style.width=pw+'px';vp.style.height=ph+'px';
  ct.style.width=pw+'px';ct.style.height=ph+'px';
  ct.style.setProperty('--pw',pw+'px');ct.style.setProperty('--ph',ph+'px');
- if(C.vertical){ct.style.right='0';ct.style.left='auto';ct.style.columnCount='auto';ct.style.columnGap='normal';ct.style.removeProperty('--cw');}
- else{var cols=C.twoColumn?2:1;ct.style.left='0';ct.style.right='auto';ct.style.columnCount=cols;ct.style.columnGap=gap+'px';ct.style.columnFill='auto';
-  ct.style.setProperty('--cw',((pw-gap*(cols-1))/cols)+'px');}
+ if(C.vertical){ct.style.right='0';ct.style.left='auto';ct.style.columnCount='auto';ct.style.columnWidth='auto';ct.style.columnGap='normal';ct.style.removeProperty('--cw');}
+ else{var cols=C.twoColumn?2:1;colw=(pw-gap*(cols-1))/cols;ct.style.left='0';ct.style.right='auto';
+  // MUST stay count:auto + explicit width. A fixed column-count with a definite
+  // height does NOT create overflow columns: Blink balances/clips the whole chapter
+  // into exactly `cols` columns, so #content scrollWidth stays ~pw, total computes
+  // as 1 page, and everything past the first screen is invisible inside
+  // #vp{overflow:hidden}. That is the 切橫排白屏 bug: the restored page after a
+  // direction change was a clipped column with nothing in the viewport.
+  // Width-driven columns overflow instead, and because
+  // cols*(colw+gap) === pw+gap === stride, CSS column j lands on page
+  // floor(j/cols) with no drift, so page pairs stay aligned.
+  ct.style.columnCount='auto';ct.style.columnWidth=colw+'px';ct.style.columnGap=gap+'px';ct.style.columnFill='auto';
+  ct.style.setProperty('--cw',colw+'px');}
  ct.style.transform='translateX(0px)';var _h=document.getElementById('figHint');if(_h)_h.style.display='none';
  if(C.vertical){resetFigureFit();sizeFigureHboxes();fitFigureUnits();vPaginate();shrinkFigureOverflow();}
  else{adjustFigures();var sw=ct.scrollWidth;total=Math.max(1,Math.ceil((sw+gap)/stride-0.02));}
@@ -1010,19 +1020,59 @@ function kaiRanges(){
   off+=len;});
  return JSON.stringify(out);}
 window.Reader={clearDictHighlight:clearDictHighlight,turn:turn,text:function(){return nodes.map(function(n){return n.nodeValue}).join('')},kaiRanges:kaiRanges,highlight:highlight,resyncHighlight:resyncHighlight,clearHl:clearHl,gotoOffset:gotoOffset};
-if(document.readyState==='complete')whenReady();else window.addEventListener('load',whenReady);
+// Boot guard (切直/橫排白屏, second mechanism): the reader only lays out inside
+// init(), and init() used to run from the `load` event alone. A direction change
+// reloads the page through loadDataWithBaseURL, so one image request that hangs in
+// shouldInterceptRequest keeps readyState at 'loading' forever -> no layout, no
+// Bridge.onReady, pure white page. Boot on `load` as before, but guarantee a first
+// paint with a timer too; init() still re-listens on incomplete images, so a late
+// image only triggers the normal relayout path.
+var booted=false;
+function boot(){if(booted)return;booted=true;whenReady();}
+if(document.readyState==='complete')boot();else{window.addEventListener('load',boot);setTimeout(boot,2000);}
 })();
 """
 
-    private fun fontFaces(s: ReaderSettings): String {
+    /**
+     * Which bundled faces really exist under `assets/fonts/`.
+     *
+     * The CJK faces are fetched by `build-apk.yml` and gitignored, so a plain checkout (and any
+     * debug build made without that step) has an empty `assets/fonts/`. Emitting a `@font-face`
+     * that 404s is not harmless: `font-display:block` makes the WebView render body text invisible
+     * for up to three seconds, which is exactly the "white page" Ku reported. So the face is only
+     * declared when the file is present, and the CSS stack falls through to the platform serif.
+     */
+    data class BundledFonts(val serif: Boolean = true, val kai: Boolean = true) {
+        companion object {
+            /** Both faces present: what CI ships. */
+            val Complete = BundledFonts()
+            /** Nothing bundled: pure platform fallback, no dead @font-face rules. */
+            val None = BundledFonts(serif = false, kai = false)
+        }
+    }
+
+    /** Asset file names checked for [BundledFonts]. Order matches the old `assetFonts` lists. */
+    val SERIF_ASSETS = listOf("NotoSerifCJKtc-Regular.otf", "NotoSerifCJKtc-Regular.ttf")
+    val KAI_ASSETS = listOf("TW-Kai-98_1.ttf", "TW-Kai.ttf")
+
+    /** Resolve [BundledFonts] from a directory listing of `assets/fonts/`. Pure: unit-testable. */
+    fun bundledFontsFrom(present: List<String>): BundledFonts = BundledFonts(
+        serif = SERIF_ASSETS.any { it in present },
+        kai = KAI_ASSETS.any { it in present },
+    )
+
+    private fun fontFaces(s: ReaderSettings, fonts: BundledFonts = BundledFonts.Complete): String {
         val sb = StringBuilder()
         // Bundled default (drop NotoSerifCJKtc-Regular.otf into app/src/main/assets/fonts/)
-        sb.append("@font-face{font-family:'EinkSerif';src:url('$ORIGIN/assets/fonts/NotoSerifCJKtc-Regular.otf');font-display:block}\n")
+        if (fonts.serif) {
+            sb.append("@font-face{font-family:'EinkSerif';src:url('$ORIGIN/assets/fonts/NotoSerifCJKtc-Regular.otf');font-display:swap}\n")
+        }
         // 全字庫正楷體: drop TW-Kai.ttf (or TW-Kai-98_1.ttf) into assets/fonts/. Used for cursive / 楷體 passages.
-        val kaiSrc = s.customKaiFontFile?.let { "url('$ORIGIN/userfonts/$it')" } ?: "url('$ORIGIN/assets/fonts/TW-Kai.ttf'),url('$ORIGIN/assets/fonts/TW-Kai-98_1.ttf')"
-        sb.append("@font-face{font-family:'TW-Kai';src:$kaiSrc;font-display:block}\n")
+        val kaiSrc = s.customKaiFontFile?.let { "url('$ORIGIN/userfonts/$it')" }
+            ?: if (fonts.kai) "url('$ORIGIN/assets/fonts/TW-Kai-98_1.ttf'),url('$ORIGIN/assets/fonts/TW-Kai.ttf')" else null
+        if (kaiSrc != null) sb.append("@font-face{font-family:'TW-Kai';src:$kaiSrc;font-display:swap}\n")
         s.customFontFile?.let {
-            sb.append("@font-face{font-family:'ReaderFont';src:url('$ORIGIN/userfonts/$it');font-display:block}\n")
+            sb.append("@font-face{font-family:'ReaderFont';src:url('$ORIGIN/userfonts/$it');font-display:swap}\n")
         }
         return sb.toString()
     }
@@ -1035,7 +1085,7 @@ if(document.readyState==='complete')whenReady();else window.addEventListener('lo
 
     fun build(
         chapter: ProcessedChapter, s: ReaderSettings, vertical: Boolean, restore: Restore,
-        lang: String,
+        lang: String, fonts: BundledFonts = BundledFonts.Complete,
     ): String {
         val cfg = JSONObject().apply {
             put("vertical", vertical)
@@ -1061,7 +1111,7 @@ if(document.readyState==='complete')whenReady();else window.addEventListener('lo
             CSS
         return """<!DOCTYPE html><html lang="${lang.ifBlank { "zh" }}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<style>${fontFaces(s)}</style>
+<style>${fontFaces(s, fonts)}</style>
 ${chapter.headHtml}
 <style>$ourCss</style>
 </head><body><div id="vp"><div id="content">${chapter.bodyHtml}</div></div>
@@ -1069,7 +1119,10 @@ ${chapter.headHtml}
     }
 
     /** Small page used by the footnote popover card. */
-    fun footnote(bodyHtml: String, s: ReaderSettings, vertical: Boolean): String {
+    fun footnote(
+        bodyHtml: String, s: ReaderSettings, vertical: Boolean,
+        fonts: BundledFonts = BundledFonts.Complete,
+    ): String {
         // Footnote follows book direction, serif 宋體 by default
         // (build 65; 芫荽體 design overturned). No scrolling.
         val wm = if (vertical)
@@ -1078,7 +1131,7 @@ ${chapter.headHtml}
             "writing-mode:horizontal-tb!important;-webkit-writing-mode:horizontal-tb!important;text-orientation:mixed!important;overflow:hidden;"
         return """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<style>${fontFaces(s)}
+<style>${fontFaces(s, fonts)}
 html,body{margin:0;padding:0;background:#fff;color:#000;height:auto}
 body{box-sizing:border-box;padding:12px 16px;font-family:${fontStack(s)};font-size:${(s.fontSizeSp * 0.85f).coerceAtLeast(16f)}px;
  line-height:1.7;$wm}

@@ -87,6 +87,7 @@ private fun GinnyWithBubble(
                 color = Ink,
                 fontSize = BubbleFontSize,
                 fontWeight = FontWeight.Bold,
+                fontFamily = HomeTypography.family,
                 textAlign = TextAlign.Center,
             )
         }

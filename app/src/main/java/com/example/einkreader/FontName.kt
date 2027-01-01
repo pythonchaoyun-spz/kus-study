@@ -1,8 +1,11 @@
 package com.example.einkreader
 import java.io.File
 object FontName {
- fun family(file: File): String? = runCatching {
-  val b=file.readBytes(); var off=0
+ /** Family (name table id 1) of a font file on disk. */
+ fun family(file: File): String? = runCatching { family(file.readBytes()) }.getOrNull()
+ /** Family (name table id 1) of raw font bytes: works for an asset stream too. */
+ fun family(b: ByteArray): String? = runCatching {
+  var off=0
   fun u16(o:Int)=((b[o].toInt() and 255) shl 8) or (b[o+1].toInt() and 255)
   fun u32(o:Int)=((b[o].toInt() and 255) shl 24) or ((b[o+1].toInt() and 255) shl 16) or ((b[o+2].toInt() and 255) shl 8) or (b[o+3].toInt() and 255)
   if (b.size>12 && String(b,0,4)=="ttcf") off=u32(12)

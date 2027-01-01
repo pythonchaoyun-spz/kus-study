@@ -6,6 +6,14 @@ An offline-first EPUB reader for BOOX and other Android e-ink devices, built wit
 
 The GitHub Actions workflows provide unit tests, emulator screenshot QA, and a release APK artifact. They fetch the app's font and OpenCC dictionary assets at build time so those files are not stored in this repository.
 
+The bundled CJK faces (`NotoSerifCJKtc-Regular.otf` for 思源宋體, `TW-Kai-98_1.ttf` for 全字庫正楷體) and the OpenCC dictionaries are therefore absent from a plain checkout — `app/src/main/assets/fonts/` only holds a `.gitkeep`. Fetch them locally with:
+
+```sh
+scripts/fetch-assets.sh
+```
+
+Without them the app still builds and runs: the reader omits those `@font-face` rules and falls back through the CSS serif stack, the settings panel labels the affected slot as 系統字型, and the native (Compose) surfaces use `FontFamily.Serif` (Noto Serif CJK) rather than the device default UI font.
+
 With JDK 17 and Gradle 8.9 installed, run:
 
 ```sh

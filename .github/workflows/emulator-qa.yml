@@ -26,6 +26,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # The native (Compose) shelf is expected to render in the bundled Wenkai/楷體 file.
+      # These faces are gitignored, so without this step the QA build has none and the
+      # home-font gate would only be able to report NOT_RUN.
+      - name: Fetch bundled fonts for the native UI Wenkai gate
+        run: bash scripts/fetch-assets.sh fonts
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -175,11 +180,99 @@ jobs:
               for key in ("viewport_equivalent", "header_overlay", "protagonist_row", "shelf_rows_titles_only", "shelf_authors_absent", "shelf_cover_heights_match", "bottom_gap"):
                   if values.get(key) not in ("true", "PASS"):
                       errors.append("%s gate failed: %r" % (key, values.get(key)))
+          # --- native UI Wenkai proof (batch-1 follow-up) -------------------------
+          wf_shot = "app/build/outputs/androidTest-results/qa-artifacts/screenshots/home-wenkai.png"
+          wf_report = "app/build/outputs/androidTest-results/qa-artifacts/screenshots/home-wenkai-window.txt"
+          if not os.path.isfile(wf_shot):
+              errors.append("missing home-wenkai PNG: " + wf_shot)
+          else:
+              with open(wf_shot, "rb") as source:
+                  header = source.read(24)
+              if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+                  errors.append("home-wenkai capture is not a valid PNG")
+              else:
+                  width, height = struct.unpack(">II", header[16:24])
+                  print("home-wenkai PNG dimensions: %dx%d" % (width, height))
+                  if (width, height) != (1860, 2481):
+                      errors.append("home-wenkai PNG must be 1860x2481; got %dx%d" % (width, height))
+          if not os.path.isfile(wf_report):
+              errors.append("missing home font evidence report: " + wf_report)
+          else:
+              wv = {}
+              for line in open(wf_report, encoding="utf-8"):
+                  if "=" in line:
+                      key, value = line.rstrip("\n").split("=", 1)
+                      wv[key] = value
+              print("HOME_FONT_EVIDENCE")
+              for key in sorted(wv):
+                  print("  %s=%s" % (key, wv[key]))
+              # One-line identity of the face the homepage used, as a check annotation: the proof
+              # belongs where a reviewer looks, not only inside a downloaded artifact.
+              print("::notice::native UI font = %s (%s), %s bytes, sha256 %s, name table \"%s\", "
+                    "fallback_in_use=%s, gates: %s" % (
+                        wv.get("font_family_name"), wv.get("font_source"), wv.get("font_bytes"),
+                        wv.get("font_sha256"), wv.get("font_family_name"),
+                        wv.get("font_fallback_in_use"),
+                        ", ".join("%s=%s" % (k.split("_", 1)[1], wv.get(k)) for k in sorted(wv)
+                                  if k.startswith("gate_"))))
+              for key in ("gate_asset_in_apk", "gate_family_name_is_kai",
+                          "gate_theme_family_applied", "gate_screenshot_native"):
+                  if wv.get(key) != "PASS":
+                      errors.append("%s must be PASS; got %r" % (key, wv.get(key)))
+              # Checks that may be inconclusive by design must never regress to FAIL, and must
+              # say why when they are not PASS (honest limits, not silence).
+              for key in ("gate_distinct_from_serif", "gate_rendered_uses_wenkai"):
+                  got = wv.get(key)
+                  if got is None or got.startswith("FAIL"):
+                      errors.append("%s failed or is missing; got %r" % (key, got))
+                  elif got != "PASS":
+                      print("NOTED limit: %s -> %s" % (key, got))
+              for key in ("limit_release_apk_digest", "limit_eink_panel"):
+                  if not str(wv.get(key, "")).startswith("NOT_RUN"):
+                      errors.append("%s must record the NOT_RUN limit; got %r" % (key, wv.get(key)))
+              try:
+                  if int(wv.get("font_bytes", "-1")) < 1000000:
+                      errors.append("font_bytes must be a real CJK face (>1 MB); got %r" % wv.get("font_bytes"))
+              except ValueError:
+                  errors.append("font_bytes is not an integer: %r" % wv.get("font_bytes"))
+              digest = wv.get("font_sha256", "")
+              if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+                  errors.append("font_sha256 missing or malformed: %r" % digest)
+              if not (wv.get("font_asset_path", "").endswith(".ttf") or ".otf" in wv.get("font_asset_path", "")
+                      or wv.get("font_source", "").startswith("userFile")):
+                  errors.append("font_source does not name a font file: %r %r"
+                                % (wv.get("font_source"), wv.get("font_asset_path")))
+              if wv.get("font_fallback_in_use") != "false":
+                  errors.append("the homepage fell back to the platform family: %r" % wv.get("font_fallback_in_use"))
           if errors:
               print("NATIVE SCREENSHOT GATE FAILED:\n  - " + "\n  - ".join(errors))
               sys.exit(1)
           print("native screenshot gate OK: 1860x2481 px, 300dpi / 1.875 density, 992x1323.2dp")
           PY
+      - name: Record home font proof in the run summary
+        if: always()
+        run: |
+          set -euo pipefail
+          head_sha="${HEAD_SHA}"
+          report="app/build/outputs/androidTest-results/qa-artifacts/screenshots/home-wenkai-window.txt"
+          {
+            echo "### Native UI Wenkai proof"
+            echo
+            echo "- Head commit under test: \`$head_sha\`"
+            echo "- Run: \`$GITHUB_RUN_ID\` (attempt $GITHUB_RUN_ATTEMPT)"
+            echo "- Evidence: \`qa-artifacts/screenshots/home-wenkai.png\` + \`home-wenkai-window.txt\`"
+            if [ -f "$report" ]; then
+              echo
+              echo '```'
+              cat "$report"
+              echo '```'
+            else
+              echo
+              echo "home-wenkai-window.txt was NOT produced by the instrumented run."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Upload seeded-home screenshot and QA evidence
         if: always()
         uses: actions/upload-artifact@v4

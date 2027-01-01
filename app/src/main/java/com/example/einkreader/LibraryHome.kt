@@ -58,7 +58,8 @@ private val ToastVerticalPadding = 14.dp
 private const val TOAST_DURATION_MS = 2500L
 
 private val HeaderTitleFontSize = 32.sp
-private val DateLineFontSize = 24.sp
+// internal: the instrumented font gate measures the rendered date line at this exact size.
+internal val DateLineFontSize = 24.sp
 private val BodyFontSize = 22.sp
 private const val CONTINUE_COVER_TITLE_SP = 12
 
@@ -122,6 +123,7 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
                     color = Ink,
                     fontSize = HeaderTitleFontSize,
                     fontWeight = FontWeight.Bold,
+                    fontFamily = HomeTypography.family,
                 )
                 EinkIconButton(
                     icon = Icons.Outlined.Settings,
@@ -141,12 +143,18 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
                     color = Ink,
                     modifier = Modifier.padding(top = SectionSpacing),
                     fontSize = BodyFontSize,
+                    fontFamily = HomeTypography.family,
                 )
             }
 
             vm.roleProgress?.let { roleProgressText ->
                 Spacer(Modifier.height(SectionSpacing))
-                Text(text = roleProgressText, color = Ink, fontSize = BodyFontSize)
+                Text(
+                    text = roleProgressText,
+                    color = Ink,
+                    fontSize = BodyFontSize,
+                    fontFamily = HomeTypography.family,
+                )
                 Spacer(Modifier.height(RoleBarTopSpacing))
                 Box(
                     modifier = Modifier.fillMaxWidth().height(RoleBarHeight)
@@ -167,6 +175,7 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
                 color = Ink,
                 fontSize = DateLineFontSize,
                 fontWeight = FontWeight.Bold,
+                fontFamily = HomeTypography.family,
             )
             // Locked minimum breathing room above the protagonist row.
             Spacer(Modifier.height(ContentSpacing))
@@ -199,6 +208,7 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
                         text = EMPTY_LIBRARY_TEXT,
                         color = Ink,
                         fontSize = BodyFontSize,
+                        fontFamily = HomeTypography.family,
                     )
                 }
             } else {
@@ -253,7 +263,13 @@ fun LibraryHomeScreen(vm: ReaderViewModel) {
                     .padding(horizontal = ToastHorizontalPadding, vertical = ToastVerticalPadding),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = message, color = Ink, fontSize = BodyFontSize, fontWeight = FontWeight.Bold)
+                Text(
+                    text = message,
+                    color = Ink,
+                    fontSize = BodyFontSize,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = HomeTypography.family,
+                )
             }
         }
     }

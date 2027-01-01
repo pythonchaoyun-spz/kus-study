@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -32,8 +33,34 @@ fun EinkTheme(content: @Composable () -> Unit) {
             surfaceVariant = Paper, onSurfaceVariant = Ink, outline = Ink,
         ),
     ) {
-        CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+        // One native UI typeface for every Compose surface: the loaded Wenkai/楷體 file
+        // (HomeTypography), not a platform generic. Text calls also pass it explicitly so a
+        // Material3 default can never quietly reintroduce the system font.
+        // Reader text itself is WebView CSS and unaffected by this local.
+        // LocalTextStyle is what androidx.compose.material3.Text defaults `style` to, so every
+        // Text in the subtree follows it. Components that instead read a Material type role
+        // (TextField's bodyLarge) do not — this app has exactly one OutlinedTextField, in the
+        // reader's dictionary lookup, and the shelf/reader chrome never goes through it.
+        val shelfStyle = LocalTextStyle.current.copy(fontFamily = HomeTypography.family)
+        SideEffect { NativeThemeEvidence.publish(shelfStyle) }
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides null,
+            LocalTextStyle provides shelfStyle,
+            content = content,
+        )
     }
+}
+
+/**
+ * Records the [TextStyle] [EinkTheme] actually published, so the instrumented gate can assert that
+ * the theme hands the loaded Wenkai family to the UI instead of trusting a code reading.
+ * Written after composition (SideEffect) and read only by tests — nothing recomposes on it.
+ */
+object NativeThemeEvidence {
+    var textStyle by mutableStateOf<TextStyle?>(null)
+        private set
+
+    internal fun publish(style: TextStyle) { textStyle = style }
 }
 
 /** Bordered, ripple-less button. [selected] inverts to white-on-black. */
@@ -50,7 +77,9 @@ fun EinkButton(text: String, modifier: Modifier = Modifier, selected: Boolean = 
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = when { !enabled -> Color(0xFFAAAAAA); selected -> Paper; else -> Ink }, fontSize = fontSize.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        // fontFamily is explicit, not inherited: an EinkButton label must be in the loaded 楷體
+        // even where a Material type role would otherwise win over LocalTextStyle.
+        Text(text, color = when { !enabled -> Color(0xFFAAAAAA); selected -> Paper; else -> Ink }, fontSize = fontSize.sp, fontWeight = FontWeight.Bold, fontFamily = HomeTypography.family, textAlign = TextAlign.Center)
     }
 }
 
