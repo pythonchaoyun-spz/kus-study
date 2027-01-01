@@ -46,33 +46,71 @@ jobs:
       - name: Configure optional continuity signing
         env:
           ANDROID_SIGNING_KEY_B64: ${{ secrets.ANDROID_SIGNING_KEY_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -n "${ANDROID_SIGNING_KEY_B64:-}" ]; then
+            missing=""
+            for var in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+              if [ -z "${!var:-}" ]; then
+                missing="${missing:+$missing, }$var"
+              fi
+            done
+            if [ -n "$missing" ]; then
+              echo "::error::ANDROID_SIGNING_KEY_B64 is set, but required signing secret(s) are missing or empty: $missing. Refusing to fall back to debug defaults." >&2
+              exit 1
+            fi
             key="$RUNNER_TEMP/kus-study-signing.p12"
-            printf '%s' "$ANDROID_SIGNING_KEY_B64" | base64 --decode > "$key"
+            umask 077
+            if ! printf '%s' "$ANDROID_SIGNING_KEY_B64" | tr -d '[:space:]' | base64 --decode > "$key"; then
+              rm -f "$key"
+              echo "::error::Failed to base64-decode ANDROID_SIGNING_KEY_B64." >&2
+              exit 1
+            fi
             chmod 600 "$key"
+            if [ ! -s "$key" ]; then
+              rm -f "$key"
+              echo "::error::Decoded PKCS12 keystore is empty." >&2
+              exit 1
+            fi
             echo "ANDROID_KEYSTORE_PATH=$key" >> "$GITHUB_ENV"
             echo "ANDROID_SIGNING_MODE=continuity" >> "$GITHUB_ENV"
-            echo "Continuity signing is configured for this build."
+            echo "Continuity signing (PKCS12) is configured for this build; companion secrets are present (values omitted)."
           else
             echo "ANDROID_SIGNING_MODE=ephemeral-debug" >> "$GITHUB_ENV"
             echo "No continuity signing key is configured; using this runner's ephemeral debug key."
           fi
       - name: Assemble release APK
-        run: gradle assembleRelease --no-daemon
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          trap 'if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then rm -f "$ANDROID_KEYSTORE_PATH"; fi' EXIT
+          gradle assembleRelease --no-daemon
       - name: Report release certificate fingerprint
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release.apk
           test -s "$apk"
-          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          test -n "$sdk_root"
-          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner -print -quit)"
+          if command -v apksigner >/dev/null 2>&1; then
+            apksigner="$(command -v apksigner)"
+          else
+            sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            test -n "$sdk_root"
+            apksigner="$(find "$sdk_root/build-tools" -mindepth 2 -maxdepth 2 \
+              \( -type f -o -type l \) -name apksigner -print | sort -V | tail -n 1)"
+          fi
           test -x "$apksigner"
           cert_report="$("$apksigner" verify --print-certs "$apk")"
           fingerprint="$(printf '%s\n' "$cert_report" | awk -F': ' 'tolower($0) ~ /certificate sha-256 digest:/ { value=$NF; gsub(/[[:space:]\r]/, "", value); print value; exit }')"
-          test -n "$fingerprint"
+          if [[ ! "$fingerprint" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo 'Could not parse a valid 64-digit SHA-256 certificate fingerprint from apksigner output.' >&2
+            exit 1
+          fi
           printf 'Signing mode: %s\nSHA-256 certificate fingerprint: %s\n' "$ANDROID_SIGNING_MODE" "$fingerprint"
           {
             echo '### Release APK'
