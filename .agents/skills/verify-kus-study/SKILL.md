@@ -132,7 +132,7 @@ Do **not** claim evidence exists without downloading and actually inspecting the
    Artifacts:
    Skipped / Unverified:
    Cleanup: done, evidence still exists
-   [Verifier: <agent name>]
+   [Verifier: <agent name>]  (optional)
    ```
 
 ## Cleanup
