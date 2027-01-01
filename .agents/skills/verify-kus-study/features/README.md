@@ -9,7 +9,7 @@ Status legend:
 
 | Feature ID | File | Entry Point (User POV) | Summary Status |
 | --- | --- | --- | --- |
-| `home-shelf` | [`home-shelf.md`](home-shelf.md) | App launch (`MainActivity` -> `LibraryHomeScreen`) | Partially `PROVEN` (seeded static layout); pagination/stats/open/delete `MAPPED-UNVERIFIED`; header settings gear `KNOWN-BROKEN` |
+| `home-shelf` | [`home-shelf.md`](home-shelf.md) | App launch (`MainActivity` -> `LibraryHomeScreen`) | `seeded-home rendering PASS` on `main` `5d1fd71` (Emulator QA #37, run `53075534902`, `2027-01-01`, BOOX 實機未驗證); `import-epub` not proven; pagination/stats/open/delete `MAPPED-UNVERIFIED`; header settings gear `KNOWN-BROKEN` |
 | `import-epub` | [`import-epub.md`](import-epub.md) | `匯入 EPUB`, `掃描 Books`, `ACTION_VIEW` | All `MAPPED-UNVERIFIED` (`SeededHomeFixture` bypasses SAF) |
 | `reader-core` | [`reader-core.md`](reader-core.md) | Tap a book cover -> `EinkReaderScreen` | All `MAPPED-UNVERIFIED` |
 | `reader-tools` | [`reader-tools.md`](reader-tools.md) | Reader bookmark icon, `書籤清單`, `搜尋`, long-press dict/footnote | All `MAPPED-UNVERIFIED` |
