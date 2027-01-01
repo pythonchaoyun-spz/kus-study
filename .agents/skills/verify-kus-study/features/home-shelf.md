@@ -2,6 +2,30 @@
 
 Entry point: Launching `MainActivity` with `vm.info == null` renders `LibraryHomeScreen(vm)` (`app/src/main/java/com/example/einkreader/LibraryHome.kt`).
 
+## Verification Evidence
+
+- **Status:** `seeded-home rendering PASS`
+- **Verified `main`:** `5d1fd715901a2178e529a9be74f3c80e49385ef7`
+- **Run:** Emulator QA #37, run id `53075534902` ([link](https://github.com/pythonchaoyun-spz/kus-study/actions/runs/53075534902)), `push` on `main`, conclusion `success`
+- **Artifact:** `kus-study-emulator-qa-37`, id `18375666841`
+- **`seeded-home.png` SHA-256:** `9ed972ba81e8cb5ad6fa30d670373590eb9b7bf667642982a990325b493a96bc`
+- **Tests & window gates:** JUnit 17/17 pass (`tests="17" failures="0" errors="0" skipped="0"`); window gates 全 PASS（`3 rows / 12 items`、`cover heights match`、`header overlay`、`bottom gap`）
+- **Logcat:** 無 app crash，app `0 E / 0 F`
+- **日期:** `2027-01-01`
+- **Executor:** `Admin`；**Reviewer verdict:** `Meta AI PASS`
+
+### 範圍限制
+
+- `SeededHomeFixture` 繞過 SAF/EPUB 解析，`import-epub` 未被本次證明。
+- pagination / stats / open / delete 仍 `MAPPED-UNVERIFIED`。
+- header 齒輪 `KNOWN-BROKEN`（本次未修復，不列為本次失敗判定）。
+- BOOX 實機未驗證（本次僅於模擬器 native BOOX viewport 規格下驗證）。
+
+### 備註
+
+- 《西遊記》封面 letterbox，槽位正常，視覺待裁切決定。
+- 模擬器 Launcher ANR 被點 Wait 3 次，非 app 問題。
+
 ## Sub-features
 
 - `PROVEN` — Seeded home screen layout at native BOOX viewport (`1860x2481` px, `300dpi`, density `1.875`, `992.00x1323.20` dp): header `首頁` and `匯入 EPUB` visible without status-bar overlap; `ContinueRow` hero cover (312 dp tall, 3:4 slot) with Ginny mascot and bubble `今天也一起讀一點吧！` inside root bounds; 3×4 `ShelfGrid` (12 books) showing titles only (no author text nodes) with 205 dp covers and non-negative bottom gap.
