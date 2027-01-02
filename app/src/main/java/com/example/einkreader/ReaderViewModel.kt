@@ -74,6 +74,7 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
     val dict = DictRepository(app)
 
     var settings by mutableStateOf(ReaderSettings()); private set
+    var fontRev by mutableIntStateOf((System.currentTimeMillis()/1000).toInt()); private set
     var library by mutableStateOf<List<LibraryItem>>(emptyList()); private set
     var info by mutableStateOf<BookInfo?>(null); private set
     var chapter by mutableIntStateOf(0); private set
@@ -922,7 +923,7 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
         val processed = cjk.process(doc, vertical, s.chineseMode, s.useBookCss)
         // Custom CSS import removed in build 64 (Ku not using it):
         // no applying path remains, so no hidden state can take effect.
-        val html = ReaderHtml.build(processed, s, vertical, r, inf.language)
+        val html = ReaderHtml.build(processed, s, vertical, r, inf.language, fontRev)
         val dir = path.substringBeforeLast('/', "")
         val base = ReaderHtml.ORIGIN + "/epub/" + if (dir.isEmpty()) "" else "$dir/"
         return PageLoad(html, base, ++token, vertical, chapterLang)
@@ -1408,21 +1409,44 @@ class ReaderViewModel(private val app: Application) : AndroidViewModel(app) {
      *  face on the settings card (NeoReader style, build 64). */
     fun fontFile(name: String?): java.io.File? =
         name?.let { java.io.File(fontsDir, it).takeIf { f -> f.exists() } }
+    private fun sweepFontTmp() {
+        fontsDir.listFiles()?.filter { it.name.startsWith(".tmp-") }?.forEach { it.delete() }
+    }
+
     fun importFont(uri: Uri, kai: Boolean = false) = viewModelScope.launch(Dispatchers.IO) {
-        if (uri.lastPathSegment?.endsWith(".otc", true) == true) {
+        sweepFontTmp()
+        if (ReaderRules.isOtcFontName(uri.lastPathSegment)) {
             withContext(Dispatchers.Main) { showMessage("OTC 是字體合集，請先拆出單套 TTF/OTF 再匯入") }
             return@launch
         }
-        val orig = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.replace(Regex("[^\\p{L}\\p{N}_-]"), "_")?.take(40)?.ifBlank { "font" } ?: "font"
-        val name = (if (kai) "kai_" else "custom_") + orig + "." + (uri.lastPathSegment?.substringAfterLast('.', "ttf")?.takeIf { it.length <= 5 } ?: "ttf")
+        val orig = ReaderRules.cleanFontFileName(uri.lastPathSegment)
+        val prefix = if (kai) "kai_" else "custom_"
+        val name = prefix + orig + "." + (uri.lastPathSegment?.substringAfterLast('.', "ttf")?.takeIf { it.length <= 5 } ?: "ttf")
+        val tmp = File(fontsDir, ".tmp-" + if (kai) "kai" else "custom")
         runCatching {
-            fontsDir.listFiles()?.filter { it.name.startsWith(if (kai) "kai_" else "custom_") }?.forEach { it.delete() }
-            app.contentResolver.openInputStream(uri)!!.use { i -> File(fontsDir, name).outputStream().use { o -> i.copyTo(o) } }
-        }.onSuccess { withContext(Dispatchers.Main) { updateSettings { if (kai) it.copy(customKaiFontFile = name) else it.copy(customFontFile = name) } } }
-            .onFailure { message = "字體匯入失敗" }
+            app.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+            check(tmp.renameTo(File(fontsDir, name)))
+        }.onSuccess {
+            fontsDir.listFiles()?.filter { it.name.startsWith(prefix) && it.name != name }?.forEach { it.delete() }
+            withContext(Dispatchers.Main) {
+                fontRev++
+                updateSettings { if (kai) it.copy(customKaiFontFile = name) else it.copy(customFontFile = name) }
+            }
+        }.onFailure {
+            tmp.delete()
+            message = "字體匯入失敗"
+        }
     }
 
-    fun clearFont(kai: Boolean = false) { fontsDir.listFiles()?.filter { it.name.startsWith(if (kai) "kai_" else "custom_") }?.forEach { it.delete() }; updateSettings { if (kai) it.copy(customKaiFontFile = null) else it.copy(customFontFile = null) } }
+    fun clearFont(kai: Boolean = false) {
+        sweepFontTmp()
+        val selected = if (kai) settings.customKaiFontFile else settings.customFontFile
+        if (selected == null) return
+        val prefix = if (kai) "kai_" else "custom_"
+        fontsDir.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { it.delete() }
+        fontRev++
+        updateSettings { if (kai) it.copy(customKaiFontFile = null) else it.copy(customFontFile = null) }
+    }
 
 
     // ------------------------------------------------------------------ E Ink full refresh

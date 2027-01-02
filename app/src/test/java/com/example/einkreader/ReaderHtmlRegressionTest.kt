@@ -106,7 +106,7 @@ class ReaderHtmlRegressionTest {
     @Test fun kaiFontMapping() {
         assertTrue(KaiFontMapper.isKai("DFKai-SB"))
         assertTrue(KaiFontMapper.rewriteCss("p{font-family:KaiTi}")
-            .contains("TW-Kai"))
+            .contains("EinkKai"))
         assertTrue(KaiFontMapper.rewriteCss("p{font-family:Georgia}")
             .contains("inherit"))
         // Monospace/code fonts are left alone.
@@ -160,12 +160,12 @@ class ReaderHtmlRegressionTest {
 
     @Test fun captionKaiNotBrushedToSong() {
         // Ku build 63: restoring 全字庫 did not restore captions to
-        // 楷體. Root cause: book .caption{font-family:'TW-Kai'} was
+        // 楷體. Root cause: book .caption{font-family:'EinkKai'} was
         // overridden by the force-inherit rule, which excluded
         // figcaption but not p.caption/.eink-cap.
         val html = page()
         assertTrue(html.contains(
-            "#content figcaption,#content .caption,#content .eink-cap,#content .kai{font-family:'TW-Kai'"))
+            "#content figcaption,#content .caption,#content .eink-cap,#content .kai{font-family:'EinkKai'"))
         assertTrue(html.contains(":not(.caption)"))
         assertTrue(html.contains(":not(.eink-cap)"))
     }
@@ -335,4 +335,26 @@ class Build70Test {
         org.junit.Assert.assertTrue(html.contains("gotoNormOffset"))
         org.junit.Assert.assertTrue(html.contains("anchorOffset"))
     }
+    @org.junit.Test fun fontFacesImportedFontsCarryFontRev() {
+        val css = ReaderHtml.fontFaces(
+            ReaderSettings(customFontFile = "custom_a.ttf", customKaiFontFile = "kai_b.ttf"), 7)
+        val lines = css.lines()
+        val reader = lines.first { it.contains("font-family:'ReaderFont'") }
+        assertTrue(reader.contains("/userfonts/custom_a.ttf?v=7"))
+        val kai = lines.first { it.contains("font-family:'EinkKai'") }
+        val imported = kai.indexOf("/userfonts/kai_b.ttf?v=7")
+        val bundled = kai.indexOf("LXGWWenKai-Regular.ttf")
+        assertTrue(imported >= 0 && bundled > imported)
+        assertFalse(css.contains("LXGWWenKai-Regular.ttf?v="))
+        assertFalse(css.contains("NotoSerifCJKtc-Regular.otf?v="))
+    }
+
+    @org.junit.Test fun fontFacesWithoutImportedKaiUsesBundledOnly() {
+        val kai = ReaderHtml.fontFaces(ReaderSettings(), 7).lines()
+            .first { it.contains("font-family:'EinkKai'") }
+        assertTrue(kai.contains("LXGWWenKai-Regular.ttf"))
+        assertFalse(kai.contains("/userfonts/"))
+        assertFalse(kai.contains("?v="))
+    }
+
 }

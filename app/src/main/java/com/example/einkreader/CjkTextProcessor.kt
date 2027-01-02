@@ -92,7 +92,7 @@ class ChineseConverter(private val ctx: Context) {
 
 /**
  * Maps `font-family: cursive` and Kai/楷 family names (KaiTi, DFKai-SB, BiauKai, STKaiti, 標楷體, 楷體...)
- * to the bundled 全字庫正楷體 ('TW-Kai'). Every other non-monospace font-family is neutralised to `inherit`
+ * to the bundled 霞鶩文楷 ('EinkKai'). Every other non-monospace font-family is neutralised to `inherit`
  * so the reader's body font (思源宋體 or the user's custom font) wins, but Kai passages keep their own face.
  * Families declared by the book's own @font-face are left alone.
  */
@@ -121,7 +121,7 @@ object KaiFontMapper {
         val low = v.lowercase()
         return when {
             own.any { low.contains(it) } -> whole
-            kai.containsMatchIn(v) -> "font-family:'TW-Kai','EinkSerif',cursive$imp"
+            kai.containsMatchIn(v) -> "font-family:'EinkKai','EinkSerif',cursive$imp"
             mono.containsMatchIn(v) -> whole
             else -> "font-family:inherit$imp"
         }
@@ -171,12 +171,12 @@ class CjkTextProcessor(ctx: Context) {
         }
     }
 
-    // ---------------------------------------------------------------- 楷體 -> TW-Kai (inline styles + <font face>)
+    // ---------------------------------------------------------------- 楷體 -> EinkKai (inline styles + <font face>)
     private fun normalizeFonts(root: Element) {
         for (el in root.allElements) {
             if (el.normalName() == "font" && el.hasAttr("face")) {
                 val f = el.attr("face")
-                val css = if (KaiFontMapper.isKai(f)) "font-family:'TW-Kai','EinkSerif',cursive" else "font-family:inherit"
+                val css = if (KaiFontMapper.isKai(f)) "font-family:'EinkKai','EinkSerif',cursive" else "font-family:inherit"
                 el.attr("style", css + ";" + el.attr("style"))
             }
             if (el.hasAttr("style") && el.attr("style").contains("font-family", true)) {

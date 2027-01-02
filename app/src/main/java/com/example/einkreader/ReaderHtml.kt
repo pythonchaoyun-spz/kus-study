@@ -59,7 +59,7 @@ body.v #content{writing-mode:vertical-rl;-webkit-writing-mode:vertical-rl;text-o
 body.v #content img,body.v #content svg{max-width:var(--pw)!important;max-height:var(--ph)!important;display:block;margin:0 auto}
 body.v #content img,body.v #content div[style*="float"]{float:none!important}
 #content figure,#content .hfig,#content .hbox{box-sizing:border-box;max-width:100%}
-#content figcaption,#content .caption,#content .eink-cap,#content .kai{font-family:'TW-Kai','EinkSerif',cursive!important}
+#content figcaption,#content .caption,#content .eink-cap,#content .kai{font-family:'EinkKai','EinkSerif',cursive!important}
 #content figcaption{box-sizing:border-box;max-width:100%;white-space:normal;overflow-wrap:break-word;word-break:break-word;text-indent:0!important}
 body.v .hfig,body.v figure{display:block;box-sizing:border-box;max-width:var(--pw);width:fit-content;text-align:center;text-indent:0;margin:0;float:none!important;break-inside:avoid;overflow:hidden}
 body.v .hbox{display:inline-block;box-sizing:border-box;writing-mode:horizontal-tb!important;-webkit-writing-mode:horizontal-tb!important;
@@ -874,7 +874,7 @@ function shrinkFigureOverflow(){
  if(changed)vPaginate();}
 function markKaiElements(){
  // 詩楷體保留 (build 66): book CSS specifying cursive/kai/楷/
- // STKaiti/BiauKai/TW-Kai (linked, inline or <style>) keeps the
+ // STKaiti/BiauKai/EinkKai (linked, inline or <style>) keeps the
  // 楷體 slot; imported 宋體 only replaces serif body text.
  // Mark BEFORE force-inherit is injected, using computed style.
  ct.querySelectorAll('*').forEach(function(el){
@@ -884,7 +884,7 @@ function markKaiElements(){
  st.textContent="#content *:not(code):not(pre):not(kbd):not(samp)"+
   ":not(.kai):not(.eink-kai):not(figcaption):not(.caption)"+
   ":not(.eink-cap):not(blockquote){font-family:inherit!important}"+
-  "#content .eink-kai{font-family:'TW-Kai','EinkSerif',cursive!important}";
+  "#content .eink-kai{font-family:'EinkKai','EinkSerif',cursive!important}";
  document.head.appendChild(st);}
 function wrapFigures(){
  // Bind each image and its caption into one .eink-fig unit so pagination
@@ -991,7 +991,7 @@ var timer=null;
 window.addEventListener('resize',function(){if(!ready)return;clearTimeout(timer);timer=setTimeout(function(){var p=page,o=searchHl?searchHl[0]:firstOffsetOnPage(p);layout();if(o>=0){gotoOffset(o);if(searchHl){centerHit(searchHl[0],searchHl[1]-searchHl[0]);applyHl(searchHl[0],searchHl[1],false,true);}}else setPage(Math.min(p,total-1),false);},150);});
 function whenReady(){
  var imgs=Array.prototype.map.call(document.images,function(i){return i.complete?1:new Promise(function(r){i.onload=i.onerror=r})});
- var fontLoads=[document.fonts.load('20px ReaderFont','漢字'),document.fonts.load('20px EinkSerif','漢字'),document.fonts.load('20px TW-Kai','漢字')];
+ var fontLoads=[document.fonts.load('20px ReaderFont','漢字'),document.fonts.load('20px EinkSerif','漢字'),document.fonts.load('20px EinkKai','漢字')];
  if(C.english)fontLoads.push(document.fonts.load('20px Bookerly','Aa'));
  var fonts=document.fonts?Promise.all(fontLoads).then(function(){return document.fonts.ready}).catch(function(){}):Promise.resolve();
  Promise.race([Promise.all(imgs.concat([fonts])),new Promise(function(r){setTimeout(r,4000)})]).then(init);}
@@ -1004,7 +1004,7 @@ function kaiRanges(){
   if(el&&len&&(n.nodeValue||'').trim()){
    var isKai=cache.get(el);
    if(isKai===undefined){var ff='';try{ff=getComputedStyle(el).fontFamily||'';}catch(e){}
-    isKai=/TW-Kai|KaiTi|DFKai|BiauKai|cursive|楷/i.test(ff);cache.set(el,isKai);}
+    isKai=/EinkKai|TW-Kai|KaiTi|DFKai|BiauKai|cursive|楷/i.test(ff);cache.set(el,isKai);}
    if(isKai){if(out.length&&out[out.length-1][1]>=off-2)out[out.length-1][1]=off+len;
     else out.push([off,off+len]);}}
   off+=len;});
@@ -1014,15 +1014,17 @@ if(document.readyState==='complete')whenReady();else window.addEventListener('lo
 })();
 """
 
-    private fun fontFaces(s: ReaderSettings): String {
+    internal fun fontFaces(s: ReaderSettings, fontRev: Int): String {
         val sb = StringBuilder()
         // Bundled default (drop NotoSerifCJKtc-Regular.otf into app/src/main/assets/fonts/)
         sb.append("@font-face{font-family:'EinkSerif';src:url('$ORIGIN/assets/fonts/NotoSerifCJKtc-Regular.otf');font-display:block}\n")
-        // 全字庫正楷體: drop TW-Kai.ttf (or TW-Kai-98_1.ttf) into assets/fonts/. Used for cursive / 楷體 passages.
-        val kaiSrc = s.customKaiFontFile?.let { "url('$ORIGIN/userfonts/$it')" } ?: "url('$ORIGIN/assets/fonts/TW-Kai.ttf'),url('$ORIGIN/assets/fonts/TW-Kai-98_1.ttf')"
-        sb.append("@font-face{font-family:'TW-Kai';src:$kaiSrc;font-display:block}\n")
+        // 霞鶩文楷 bundled: LXGWWenKai-Regular.ttf in assets/fonts/. Used for cursive / 楷體 passages.
+        // Imported kai first, bundled kai as per-glyph fallback.
+        val bundledKai = "url('$ORIGIN/assets/fonts/LXGWWenKai-Regular.ttf')"
+        val kaiSrc = s.customKaiFontFile?.let { "url('$ORIGIN/userfonts/$it?v=$fontRev'),$bundledKai" } ?: bundledKai
+        sb.append("@font-face{font-family:'EinkKai';src:$kaiSrc;font-display:block}\n")
         s.customFontFile?.let {
-            sb.append("@font-face{font-family:'ReaderFont';src:url('$ORIGIN/userfonts/$it');font-display:block}\n")
+            sb.append("@font-face{font-family:'ReaderFont';src:url('$ORIGIN/userfonts/$it?v=$fontRev');font-display:block}\n")
         }
         return sb.toString()
     }
@@ -1035,7 +1037,7 @@ if(document.readyState==='complete')whenReady();else window.addEventListener('lo
 
     fun build(
         chapter: ProcessedChapter, s: ReaderSettings, vertical: Boolean, restore: Restore,
-        lang: String,
+        lang: String, fontRev: Int = 0,
     ): String {
         val cfg = JSONObject().apply {
             put("vertical", vertical)
@@ -1061,7 +1063,7 @@ if(document.readyState==='complete')whenReady();else window.addEventListener('lo
             CSS
         return """<!DOCTYPE html><html lang="${lang.ifBlank { "zh" }}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<style>${fontFaces(s)}</style>
+<style>${fontFaces(s, fontRev)}</style>
 ${chapter.headHtml}
 <style>$ourCss</style>
 </head><body><div id="vp"><div id="content">${chapter.bodyHtml}</div></div>
@@ -1069,7 +1071,7 @@ ${chapter.headHtml}
     }
 
     /** Small page used by the footnote popover card. */
-    fun footnote(bodyHtml: String, s: ReaderSettings, vertical: Boolean): String {
+    fun footnote(bodyHtml: String, s: ReaderSettings, vertical: Boolean, fontRev: Int = 0): String {
         // Footnote follows book direction, serif 宋體 by default
         // (build 65; 芫荽體 design overturned). No scrolling.
         val wm = if (vertical)
@@ -1078,7 +1080,7 @@ ${chapter.headHtml}
             "writing-mode:horizontal-tb!important;-webkit-writing-mode:horizontal-tb!important;text-orientation:mixed!important;overflow:hidden;"
         return """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<style>${fontFaces(s)}
+<style>${fontFaces(s, fontRev)}
 html,body{margin:0;padding:0;background:#fff;color:#000;height:auto}
 body{box-sizing:border-box;padding:12px 16px;font-family:${fontStack(s)};font-size:${(s.fontSizeSp * 0.85f).coerceAtLeast(16f)}px;
  line-height:1.7;$wm}

@@ -76,4 +76,29 @@ object EinkIcons {
             }
         }.build()
     }
+
+    /** Bookshelf: two upright spines (middle taller) and a third leaning on them, banded near each top, outline only. */
+    val BookshelfSpines: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "BookshelfSpines", defaultWidth = 24.dp, defaultHeight = 24.dp,
+            viewportWidth = 24f, viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.5f,
+                strokeLineJoin = StrokeJoin.Miter,
+            ) {
+                moveTo(3f, 5f); lineTo(7f, 5f); lineTo(7f, 21f); lineTo(3f, 21f); close()
+                moveTo(10f, 3f); lineTo(14f, 3f); lineTo(14f, 21f); lineTo(10f, 21f); close()
+                moveTo(16.14f, 5.31f); lineTo(19.63f, 5.00f); lineTo(21.00f, 20.69f); lineTo(17.51f, 21.00f); close()
+            }
+            path(
+                fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.25f,
+                strokeLineCap = StrokeCap.Butt,
+            ) {
+                moveTo(3f, 8f); lineTo(7f, 8f)
+                moveTo(10f, 6f); lineTo(14f, 6f)
+                moveTo(16.40f, 8.29f); lineTo(19.89f, 7.99f)
+            }
+        }.build()
+    }
 }

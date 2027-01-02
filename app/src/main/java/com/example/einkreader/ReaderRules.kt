@@ -211,6 +211,13 @@ object ReaderRules {
             (if (isEnglishLanguage(language)) "'Bookerly'," else "") +
             "'EinkSerif','Noto Serif CJK TC','Source Han Serif TC','Noto Serif TC','Noto Serif',serif"
 
+    internal fun isOtcFontName(fileName: String?): Boolean =
+        fileName?.endsWith(".otc", true) == true
+
+    internal fun cleanFontFileName(rawName: String?): String =
+        rawName?.substringAfterLast('/')?.substringBeforeLast('.')
+            ?.replace(Regex("[^\\p{L}\\p{N}_-]"), "_")?.take(40)?.ifBlank { "font" } ?: "font"
+
     /** Hero (currently-reading) cover keeps its original aspect ratio;
      *  grid covers stay a fixed 2:3 so the shelf does not look ragged. */
     fun coverAspectRatio(preserveOriginal: Boolean, bitmapWidth: Int, bitmapHeight: Int): Float =

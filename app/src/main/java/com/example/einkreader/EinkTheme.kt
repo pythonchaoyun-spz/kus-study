@@ -13,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -93,5 +96,20 @@ fun CircleStepButton(symbol: String, enabled: Boolean = true, onClick: () -> Uni
     ) {
         Text(symbol, color = if (enabled) Ink else Color(0xFFAAAAAA),
             fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    }
+}
+
+/** Bundled 霞鶩文楷 for homepage chapter/status text; falls back to default on failure. */
+@Composable
+fun rememberWenKai(): FontFamily {
+    val ctx = LocalContext.current
+    return remember {
+        runCatching {
+            val f = java.io.File(ctx.cacheDir, "LXGWWenKai-Regular.ttf")
+            if (!f.exists()) ctx.assets.open("fonts/LXGWWenKai-Regular.ttf").use { input ->
+                f.outputStream().use { input.copyTo(it) }
+            }
+            FontFamily(Font(f))
+        }.getOrDefault(FontFamily.Default)
     }
 }
