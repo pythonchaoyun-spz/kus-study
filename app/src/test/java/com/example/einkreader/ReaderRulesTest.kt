@@ -516,4 +516,30 @@ class ReaderRulesTest {
         assertEquals(ReaderRules.EdgePlayback.TRY_EDGE,
             ReaderRules.edgePlaybackDecision(hasNetwork = true, offlineLocked = false))
     }
+    // 依節錄 ReaderRules.fontStack 現行串接順序
+    @Test fun fontStackCustomFirstThenBookerlyThenSerif() {
+        val tail = "'EinkSerif','Noto Serif CJK TC','Source Han Serif TC','Noto Serif TC','Noto Serif',serif"
+        assertEquals("'ReaderFont','Bookerly',$tail", ReaderRules.fontStack("custom_a.ttf", "en"))
+        assertEquals("'ReaderFont',$tail", ReaderRules.fontStack("custom_a.ttf", "zh-TW"))
+    }
+
+    @Test fun otcFontNameDetection() {
+        listOf("a.otc", "a.OTC", "a.OtC", ".OTC").forEach { assertTrue(ReaderRules.isOtcFontName(it)) }
+        listOf(null, "", "a.otc.bak").forEach { assertFalse(ReaderRules.isOtcFontName(it)) }
+    }
+
+    // 期望值依節錄現行 orig 清理鏈
+    @Test fun cleanFontFileNameBoundaries() {
+        fun check(raw: String?, want: String) = assertEquals(want, ReaderRules.cleanFontFileName(raw))
+        check(null, "font")                              // ?: "font"
+        check("", "font")                                // ifBlank
+        check("   ", "___")                              // 空格先換 _
+        check("a".repeat(50) + ".ttf", "a".repeat(40))   // take(40)
+        check("My Font!.ttf", "My_Font_")                // regex
+        check("思源 宋體.otf", "思源_宋體")               // \p{L} 保留
+        check("primary:Download/abc-1_2.ttf", "abc-1_2") // substringAfterLast('/')
+        check("a.b.ttf", "a_b")                          // 只切最後副檔名
+        check(".OTC", "font")                            // orig 為空
+    }
+
 }

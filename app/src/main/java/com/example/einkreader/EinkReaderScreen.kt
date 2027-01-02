@@ -231,17 +231,12 @@ private fun TopBar(vm: ReaderViewModel, modifier: Modifier) {
         modifier.fillMaxWidth().background(Paper).border(2.dp, Ink).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        PngButton("back_arrow", small = true) { vm.closeBook() }
+        EinkIconButton(EinkIcons.BookshelfSpines, "書架", Modifier.size(64.dp), glyphSize = 50.dp) { vm.closeBook() }
         Text(middleEllipsis(vm.info?.title.orEmpty()), Modifier.weight(1f).clickable(interactionSource = NoSource, indication = null) { vm.showMessage(vm.info?.title.orEmpty()) }, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-        // Build 68 order (Ku): 目錄、方向、split、refresh、搜尋、齒輪、耳機
+        // 第5段 order (Ku 2027-01-02): 書架、書名、目錄、書籤抽屜、方向、搜尋、設定
         PngButton("toc") { vm.showToc = true; vm.showBars = false }
-        EinkIconButton(EinkIcons.BookmarkList,"書籤清單") { vm.loadBookmarks(); vm.showBookmarks=true; vm.showBars=false }
+        EinkIconButton(EinkIcons.BookmarkList, "書籤抽屜", Modifier.size(64.dp), glyphSize = 50.dp) { vm.loadBookmarks(); vm.showBookmarks=true; vm.showBars=false }
         PngButton(when(vm.settings.writingMode){WritingModePref.VERTICAL->"dir_zhi";WritingModePref.HORIZONTAL->"dir_heng";WritingModePref.AUTO->"dir_yuan"}, big = true) { vm.cycleDirection() }
-        PngButton(when { vm.verticalNow -> "split_single_v"; vm.settings.twoColumn -> "split_dual"; else -> "split_single" }) {
-            if (vm.verticalNow) vm.showMessage("暫不支援雙開", transient = true)
-            else vm.updateSettings { it.copy(twoColumn = !it.twoColumn) }
-        }
-        PngButton("refresh") { vm.showBars = false; vm.fullRefresh() }
         IconButton("search") { vm.stopTts(); vm.showSearch = true; vm.showBars = false }
         PngButton("gear") { vm.showSettings = true; vm.showBars = false }
     }
@@ -390,7 +385,7 @@ private fun LongPressMenuOverlay(vm: ReaderViewModel, menu: LongPressMenu, modif
 private fun FootnotePopover(vm: ReaderViewModel, card: FootnoteCard, modifier: Modifier) {
 val ctx = androidx.compose.ui.platform.LocalContext.current
 val density = androidx.compose.ui.platform.LocalDensity.current
-val typeface = remember(card.font, card.bookFamily, vm.settings.customFontFile, vm.settings.customKaiFontFile) {
+val typeface = remember(card.font, card.bookFamily, vm.settings.customFontFile, vm.settings.customKaiFontFile, vm.fontRev) {
 fun slot(file: String?, assets: List<String>): android.graphics.Typeface =
 runCatching { vm.fontFile(file)?.let { android.graphics.Typeface.createFromFile(it) }
 ?: assets.firstNotNullOfOrNull { a -> runCatching {
@@ -398,7 +393,7 @@ android.graphics.Typeface.createFromAsset(ctx.assets, a) }.getOrNull() }
 ?: android.graphics.Typeface.SERIF }.getOrElse { android.graphics.Typeface.SERIF }
 when (card.font) {
 FootnoteFont.SERIF -> slot(vm.settings.customFontFile, listOf("fonts/NotoSerifCJKtc-Regular.otf"))
-FootnoteFont.KAI -> slot(vm.settings.customKaiFontFile, listOf("fonts/TW-Kai-98_1.ttf", "fonts/TW-Kai.ttf"))
+FootnoteFont.KAI -> slot(vm.settings.customKaiFontFile, listOf("fonts/LXGWWenKai-Regular.ttf"))
 FootnoteFont.SANS -> android.graphics.Typeface.SANS_SERIF
 FootnoteFont.MONO -> android.graphics.Typeface.MONOSPACE
 FootnoteFont.BOOK -> card.bookFamily?.let {
@@ -825,7 +820,7 @@ private fun ResettableStepper(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { LabeledStepper(label, value, range, step, format, onChange) }
-        EinkIconButton(Icons.Outlined.RestartAlt, "重設$label", bordered = false, glyphSize = EinkIconDefaults.GlyphSize / 2) { onReset() }
+        EinkIconButton(Icons.Outlined.RestartAlt, "重設$label", glyphSize = EinkIconDefaults.GlyphSize / 2) { onReset() }
     }
 }
 
@@ -902,6 +897,7 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                     EinkButton(l, selected = s.fullRefreshEvery == n, fontSize = 22, minHeight = 56) { vm.updateSettings(rerender = false) { it.copy(fullRefreshEvery = n) } }
                 }
             }
+            EinkButton("立即全屏刷新", fontSize = 22, minHeight = 56) { vm.showSettings = false; vm.showBars = false; vm.fullRefresh() }
             Text("書本內建 CSS", Modifier.padding(top = 6.dp, bottom = 2.dp), color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EinkButton("使用", selected = s.useBookCss, fontSize = 22, minHeight = 56) { vm.updateSettings { it.copy(useBookCss = true) } }
@@ -916,6 +912,7 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                     fileName = s.customFontFile ?: "NotoSerifCJKtc-Regular.otf",
                     fontFile = vm.fontFile(s.customFontFile),
                     assetFonts = listOf("fonts/NotoSerifCJKtc-Regular.otf"),
+                    fontRev = vm.fontRev,
                     onImport = { pickFont.launch(arrayOf("*/*")) },
                     onReset = { vm.clearFont() },
                 )
@@ -923,10 +920,11 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
                     modifier = Modifier.weight(1f),
                     title = "楷體（引文／圖說）",
                     familyName = s.customKaiFontFile?.let {
-                        vm.fontFamily(it) ?: it.substringBeforeLast('.') } ?: "全字庫正楷體",
-                    fileName = s.customKaiFontFile ?: "TW-Kai-98_1.ttf",
+                        vm.fontFamily(it) ?: it.substringBeforeLast('.') } ?: "霞鶩文楷",
+                    fileName = s.customKaiFontFile ?: "LXGWWenKai-Regular.ttf",
                     fontFile = vm.fontFile(s.customKaiFontFile),
-                    assetFonts = listOf("fonts/TW-Kai-98_1.ttf", "fonts/TW-Kai.ttf"),
+                    assetFonts = listOf("fonts/LXGWWenKai-Regular.ttf"),
+                    fontRev = vm.fontRev,
                     onImport = { pickKaiFont.launch(arrayOf("*/*")) },
                     onReset = { vm.clearFont(kai = true) },
                 )
@@ -952,12 +950,12 @@ private fun SettingsPanel(vm: ReaderViewModel, modifier: Modifier) {
 @Composable
 private fun FontCard(modifier: Modifier, title: String, familyName: String,
                      fileName: String, fontFile: java.io.File?,
-                     assetFonts: List<String>,
+                     assetFonts: List<String>, fontRev: Int,
                      onImport: () -> Unit, onReset: () -> Unit) {
     Column(modifier.border(1.dp, Ink).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        FontNameText(familyName, fontFile, assetFonts)
+        FontNameText(familyName, fontFile, assetFonts, fontRev)
         Text(fileName, color = Color(0xFF666666), fontSize = 22.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             EinkButton("匯入", Modifier.weight(1f), fontSize = 22, minHeight = 56) { onImport() }
@@ -968,20 +966,24 @@ private fun FontCard(modifier: Modifier, title: String, familyName: String,
 
 @Composable
 private fun FontNameText(text: String, fontFile: java.io.File?,
-                         assetFonts: List<String>) {
+                         assetFonts: List<String>, fontRev: Int) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val face = remember(fontFile, assetFonts, fontRev) {
+        runCatching {
+            if (fontFile != null) android.graphics.Typeface.createFromFile(fontFile)
+            else assetFonts.firstNotNullOfOrNull { a ->
+                runCatching { android.graphics.Typeface.createFromAsset(ctx.assets, a) }
+                    .getOrNull() } ?: android.graphics.Typeface.DEFAULT
+        }.getOrDefault(android.graphics.Typeface.DEFAULT)
+    }
     AndroidView(
-        factory = { ctx -> android.widget.TextView(ctx).apply {
+        factory = { c -> android.widget.TextView(c).apply {
             textSize = 24f; setTextColor(android.graphics.Color.BLACK)
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         } },
         update = { tv ->
             tv.text = text
-            tv.typeface = runCatching {
-                if (fontFile != null) android.graphics.Typeface.createFromFile(fontFile)
-                else assetFonts.firstNotNullOfOrNull { a ->
-                    runCatching { android.graphics.Typeface.createFromAsset(tv.context.assets, a) }
-                        .getOrNull() } ?: android.graphics.Typeface.DEFAULT
-            }.getOrDefault(android.graphics.Typeface.DEFAULT)
+            tv.typeface = face
         },
     )
 }
