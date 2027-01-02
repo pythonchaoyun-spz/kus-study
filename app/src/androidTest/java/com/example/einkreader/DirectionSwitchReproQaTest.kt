@@ -103,12 +103,45 @@ class DirectionSwitchReproQaTest : QaTestBase() {
             )
         }
         title = requested!!
+        prepareSeededEpubs(case)
         rule.onAllNodesWithText(title)[0].performClick()
         rule.waitUntil(15_000) {
             rule.onAllNodesWithText("匯入 EPUB").fetchSemanticsNodes().isEmpty()
         }
         pause(SETTLE_MS)
         assertTraditionalText(case)
+    }
+
+    /** 2B entry fix: seed() writes metadata and covers only, so create the real epub files. */
+    private fun prepareSeededEpubs(case: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val booksDir = File(context.filesDir, "books")
+        booksDir.mkdirs()
+        val files = SeededHomeFixture.books.map { spec ->
+            File(booksDir, "qa-seeded-home-${spec.id}.epub")
+        }
+        files.forEach { file ->
+            if (file.exists() && !file.delete()) {
+                fail("seeded epub delete failed: fileName=${file.name} length=${file.length()}")
+            }
+            MonsterEpub.create(file)
+        }
+        val isReady = files.isNotEmpty() && files.all { it.exists() && it.length() > 0 }
+        Log.i(
+            "DirectionRepro",
+            "DIRECTION_REPRO_ENTRY case=${case.ifBlank { "UNKNOWN" }} phase=before_click " +
+                "fileName=${files.joinToString(",") { it.name }} " +
+                "exists=${files.joinToString(",") { it.exists().toString() }} " +
+                "length=${files.joinToString(",") { it.length().toString() }} " +
+                "result=${if (isReady) "READY" else "FAIL"}"
+        )
+        files.forEach {
+            assertTrue(
+                "seeded epub missing or empty: fileName=${it.name} length=${it.length()}",
+                it.exists() && it.length() > 0
+            )
+        }
+        assertTrue("seeded epub missing or empty: fileName=NONE length=0", files.isNotEmpty())
     }
 
     /**
