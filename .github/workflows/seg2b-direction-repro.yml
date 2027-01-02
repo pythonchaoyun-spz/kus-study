@@ -24,7 +24,7 @@ jobs:
         run: |
           wc -l -c app/src/androidTest/java/com/example/einkreader/DirectionSwitchReproQaTest.kt
           sha256sum app/src/androidTest/java/com/example/einkreader/DirectionSwitchReproQaTest.kt
-          echo "1a38700a64421225cc0e4454201d740bb8ae97b9429306f18b16edfbaad680d4  app/src/androidTest/java/com/example/einkreader/DirectionSwitchReproQaTest.kt" | sha256sum -c -
+          echo "0028178be1a10c468c8f75279723a2d64bc3af9131ff32b5f6df26807c625c26  app/src/androidTest/java/com/example/einkreader/DirectionSwitchReproQaTest.kt" | sha256sum -c -
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -104,6 +104,7 @@ jobs:
             '  -e class com.example.einkreader.DirectionSwitchReproQaTest \' \
             '  -e qaOutDir /data/local/tmp/einkreader-qa \' \
             '  -e bookTitle "西遊記" \' \
+            '  -e isMonsterFixture true \' \
             '  com.example.einkreader.test/androidx.test.runner.AndroidJUnitRunner' \
             > /tmp/run-repro-device.sh
           {
@@ -138,11 +139,12 @@ jobs:
 
           adb logcat -d -s DirectionRepro:I > "$OUT/direction-repro-logcat.txt" 2>&1 || true
           adb logcat -d -v threadtime > "$OUT/logcat-full.txt" 2>&1 || true
+          grep -F "DIRECTION_REPRO_ENTRY" "$OUT/logcat-full.txt" > "$OUT/direction-repro-entry-logcat.txt" 2>&1 || true
           {
             echo "=== logcat -b crash ==="
             adb logcat -b crash -d -v threadtime 2>&1 || true
             echo "=== crash / ANR / EinkQA / DirectionRepro grep ==="
-            grep -E "FATAL EXCEPTION|ANR in|Process: com\.example\.einkreader|AndroidRuntime|Application Not Responding|EinkQA|DirectionRepro|TestRunner" "$OUT/logcat-full.txt" || true
+            grep -E "FATAL EXCEPTION|ANR in|Process: com\.example\.einkreader|AndroidRuntime|Application Not Responding|EinkQA|DirectionRepro|DIRECTION_REPRO_ENTRY|TestRunner" "$OUT/logcat-full.txt" || true
           } > "$OUT/logcat-crash.txt" 2>&1
 
           adb shell ls -laR /data/local/tmp/einkreader-qa > "$OUT/device-qa-listing.txt" 2>&1 || true
