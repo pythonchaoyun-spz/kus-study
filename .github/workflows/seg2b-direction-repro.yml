@@ -130,14 +130,17 @@ jobs:
                   return f"__ADB_ERR__:{e}"
 
           def parse_window_state():
-              out = adb("shell", "dumpsys", "window", "windows", timeout=12)
+              disp = adb("shell", "dumpsys", "window", "displays", timeout=12)
+              wins = adb("shell", "dumpsys", "window", "windows", timeout=12)
               focus_lines = []
               anr_blocks = []
-              lines = out.splitlines()
+              for ln in disp.splitlines():
+                  if "mCurrentFocus=" in ln or "mFocusedWindow=" in ln:
+                      focus_lines.append(ln.strip())
               cur_header = None
               cur_lines = []
-              for ln in lines:
-                  if "mCurrentFocus=" in ln or "mFocusedWindow=" in ln:
+              for ln in wins.splitlines():
+                  if ("mCurrentFocus=" in ln or "mFocusedWindow=" in ln) and ln.strip() not in focus_lines:
                       focus_lines.append(ln.strip())
                   if ln.lstrip().startswith("Window #") and "Window{" in ln:
                       if cur_header and "Application Not Responding:" in cur_header:
@@ -148,7 +151,7 @@ jobs:
                       cur_lines.append(ln)
               if cur_header and "Application Not Responding:" in cur_header:
                   anr_blocks.append((cur_header, cur_lines))
-              return out, focus_lines, anr_blocks
+              return disp + "\n" + wins, focus_lines, anr_blocks
 
           def parse_anr_frame(block_lines):
               for ln in block_lines:
@@ -233,11 +236,11 @@ jobs:
               if frame:
                   l, t, r, b = frame
                   cx = (l + r) // 2
-                  cy = int(t + (0.513 if want_close else 0.802) * (b - t))
+                  cy = int(t + (0.512 if want_close else 0.756) * (b - t))
                   src = f"frame_ratio({frame})"
               else:
                   cx = 929
-                  cy = 1209 if want_close else 1298
+                  cy = 1210 if want_close else 1300
                   src = "verified_1860x2480_default"
               # Re-verify focus right before tapping so we never tap a freshly-appeared target app dialog
               _, cur_focus, _ = parse_window_state()
@@ -251,6 +254,7 @@ jobs:
               btn = "Close app" if want_close else "Wait"
               adb("shell", "input", "tap", str(cx), str(cy), timeout=10)
               log(f"DISMISSED pkg={matched_pkg} count={n} via={src} button={btn!r} tap=({cx},{cy}) focus_before={focus_joined}")
+              time.sleep(2.0 if want_close else 1.0)
 
           def main():
               if MODE == "pre":
