@@ -153,12 +153,24 @@ class DirectionSwitchReproQaTest : QaTestBase() {
             InstrumentationRegistry.getArguments().getString("isMonsterFixture") == "true"
         if (isFixture) {
             Log.i("DirectionRepro", "case=$case step=traditional path=rendered_fixture")
-            hideToolbar(case, "traditional")
+            // Body text is inside a WebView, not Compose semantics. Traditional evidence is the
+            // toolbar/footer text; the body screenshot and luma are kept for the rendering check.
+            showToolbar(case, "traditional")
+            shootToolbar(case, "traditional")
             val texts = rule.stableTexts()
-            assertTrue(
-                "$case traditional: 兩個小傢伙/郭靖道 not visible at chapter start, texts=$texts",
-                texts.any { it.contains("兩個小傢伙") || it.contains("郭靖道") }
+            val pageLabel = texts.firstOrNull {
+                Regex("""\d+\s*/\s*\d+\s*頁""").containsMatchIn(it)
+            }
+            Log.i(
+                "DirectionRepro",
+                "case=$case step=traditional evidence=semantics pageLabel=${pageLabel ?: "NONE"} " +
+                    "書=${texts.any { "書" in it }} 獸=${texts.any { "獸" in it }}"
             )
+            assertTrue(
+                "$case traditional: page label with 頁 not found, texts=$texts",
+                pageLabel != null
+            )
+            shootBody(case, "traditional")
         } else {
             Log.i("DirectionRepro", "case=$case step=traditional path=fixture_file_content")
             val context = InstrumentationRegistry.getInstrumentation().targetContext
