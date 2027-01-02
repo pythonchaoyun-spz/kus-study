@@ -1,13 +1,19 @@
 package com.example.einkreader
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowInsets
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
@@ -44,6 +51,7 @@ private const val SEG5_EXPECTED_H_DP = 1323.2
 private const val SEG5_BOOK_ID = "qa-seg5-monster"
 private const val SEG5_SHELF_TITLE = "QA書架測試書"
 private const val SEG5_EPUB_FILE = "qa-seg5-monster.epub"
+private const val SEG5_COVER_FILE = "qa-seg5-cover.png"
 private const val SEG5_OPENED_AT = 1_760_000_100_000L
 private const val SEG5_ADDED_AT = 1_760_000_000_000L
 private const val SEG5_BTN_PITCH_DP = 72f // 64dp button + 8dp spacedBy
@@ -67,14 +75,20 @@ class Segment5ScreenshotsQaTest {
         assertNotEquals("bookshelf label must differ from EPUB dc:title", SEG5_SHELF_TITLE, dcTitle)
         assertNotEquals("TopBar truncated title must differ from full dc:title", dcTitle, expectedTopBarTitle)
 
-        // 1. Wait for Home screen with seeded MonsterEpub book
+        // 1. Wait for Home screen with seeded MonsterEpub book (and pre-seeded cover PNG to skip backfill race)
         Qa.awaitAppForeground()
         composeRule.awaitComposeRoot()
         composeRule.awaitText(Qa.TAB_HOME)
         composeRule.awaitText(Qa.IMPORT_LABEL)
         val homeImmersiveDismissed = Qa.dismissImmersiveConfirmation()
-        Qa.assertForeground()
-        composeRule.awaitText(SEG5_SHELF_TITLE)
+        Qa.awaitAppForeground()
+
+        // Match hero book via either Image(contentDescription) or CoverPlaceholder(Text)
+        val bookMatcher = hasContentDescription(SEG5_SHELF_TITLE).or(hasText(SEG5_SHELF_TITLE))
+        composeRule.waitUntil(Qa.TEXT_WAIT_TIMEOUT_MS) {
+            composeRule.onAllNodes(bookMatcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodes(bookMatcher, useUnmergedTree = false).fetchSemanticsNodes().isNotEmpty()
+        }
 
         val activity = composeRule.activity
         val dm = realDisplayMetrics(activity)
@@ -98,17 +112,20 @@ class Segment5ScreenshotsQaTest {
         assertEquals("window height dp", SEG5_EXPECTED_H_DP, heightDp.toDouble(), 0.1)
 
         val homeTexts = composeRule.stableTexts()
-        assertTrue("bookshelf title missing on Home: $homeTexts", SEG5_SHELF_TITLE in homeTexts)
+        val hasHomeBookNode = composeRule.onAllNodes(bookMatcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        Log.i(Qa.TAG, "SEG5_HOME_READY texts=$homeTexts hasBookNode=$hasHomeBookNode")
+        assertTrue("hero book node missing on Home", hasHomeBookNode)
         assertFalse("EPUB dc:title should not be on Home screen", dcTitle in homeTexts)
 
         // 2. Open book from Home screen
-        composeRule.onNodeWithText(SEG5_SHELF_TITLE).performClick()
+        Qa.awaitAppForeground()
+        clickHeroBook(bookMatcher)
         composeRule.waitUntil(Qa.UI_READY_TIMEOUT_MS) {
             val texts = runCatching { composeRule.visibleTexts() }.getOrDefault(emptySet())
             Qa.IMPORT_LABEL !in texts && texts.any { PAGE_INDICATOR_REGEX.containsMatchIn(it) }
         }
         val readerImmersiveDismissed = Qa.dismissImmersiveConfirmation()
-        Qa.assertForeground()
+        Qa.awaitAppForeground()
 
         val initialBodyStats = awaitRenderedReaderBody(
             label = "initial-open",
@@ -117,6 +134,7 @@ class Segment5ScreenshotsQaTest {
         )
 
         // 3. Shot 1: TopBar (6 buttons + truncated EPUB dc:title)
+        Qa.awaitAppForeground()
         openTopBar(bounds.width(), bounds.height())
         composeRule.awaitText(expectedTopBarTitle)
         val toolbarTexts = settleReaderTexts()
@@ -127,25 +145,26 @@ class Segment5ScreenshotsQaTest {
         val rootBounds = composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val topBarTitleBounds = composeRule.onNodeWithText(expectedTopBarTitle, useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("TopBar truncated title missing: $toolbarTexts", expectedTopBarTitle in toolbarTexts)
-        assertFalse("bookshelf title must not appear in reader TopBar", SEG5_SHELF_TITLE in toolbarTexts)
-        assertTrue("bookshelf button must be inside root", inside(bookshelfNode.boundsInRoot, rootBounds))
-        assertTrue("bookmark drawer button must be inside root", inside(bookmarkDrawerNode.boundsInRoot, rootBounds))
 
         val gearFromBookmarkX = bookmarkDrawerNode.boundsInRoot.center.x + (3f * SEG5_BTN_PITCH_DP * density)
         val gearFromRightEdgeX = rootBounds.right - (40f * density)
         val gearY = bookmarkDrawerNode.boundsInRoot.center.y
+        Qa.awaitAppForeground()
         val toolbarShot = Qa.captureVerified(
             name = "seg5-01-toolbar",
             mustShow = listOf(expectedTopBarTitle),
             composeTexts = toolbarTexts,
         )
+        assertTrue("TopBar truncated title missing: $toolbarTexts", expectedTopBarTitle in toolbarTexts)
+        assertFalse("bookshelf title must not appear in reader TopBar", SEG5_SHELF_TITLE in toolbarTexts)
+        assertTrue("bookshelf button must be inside root", inside(bookshelfNode.boundsInRoot, rootBounds))
+        assertTrue("bookmark drawer button must be inside root", inside(bookmarkDrawerNode.boundsInRoot, rootBounds))
         assertEquals("shot1 width", SEG5_EXPECTED_W, toolbarShot.width)
         assertEquals("shot1 height", SEG5_EXPECTED_H, toolbarShot.height)
 
         // 4. Shot 2: Settings panel showing 「立即全屏刷新」 row
-        Qa.device.click(gearFromBookmarkX.roundToInt(), gearY.roundToInt())
-        composeRule.awaitText("閱讀設定")
+        Qa.awaitAppForeground()
+        openSettingsFromTopBar(gearFromBookmarkX, gearFromRightEdgeX, gearY)
         composeRule.awaitText("立即全屏刷新")
         composeRule.awaitText("完成")
         composeRule.awaitText("直排")
@@ -154,7 +173,7 @@ class Segment5ScreenshotsQaTest {
         val refreshBounds = composeRule.onNodeWithText("立即全屏刷新", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val refreshInsideRoot = inside(refreshBounds, rootBounds)
-        assertTrue("立即全屏刷新 must be fully inside root bounds ($refreshBounds vs $rootBounds)", refreshInsideRoot)
+        Qa.awaitAppForeground()
         val settingsShot = Qa.captureVerified(
             name = "seg5-02-settings-refresh",
             mustShow = listOf("閱讀設定", "立即全屏刷新", "完成"),
@@ -164,6 +183,7 @@ class Segment5ScreenshotsQaTest {
         assertEquals("shot2 height", SEG5_EXPECTED_H, settingsShot.height)
 
         // 5. Shot 3: Vertical reading mode (直排閱讀)
+        Qa.awaitAppForeground()
         composeRule.onNodeWithText("直排").performClick()
         SystemClock.sleep(400L)
         composeRule.waitForIdle()
@@ -175,7 +195,7 @@ class Segment5ScreenshotsQaTest {
             timeoutMs = 20_000L,
         )
         val verticalTexts = settleReaderTexts()
-        assertTrue("page indicator missing in vertical mode: $verticalTexts", verticalTexts.any { PAGE_INDICATOR_REGEX.containsMatchIn(it) })
+        Qa.awaitAppForeground()
         val verticalShot = Qa.captureVerified(
             name = "seg5-03-reading-vertical",
             mustShow = listOf("頁"),
@@ -185,13 +205,13 @@ class Segment5ScreenshotsQaTest {
         assertEquals("shot3 height", SEG5_EXPECTED_H, verticalShot.height)
 
         // 6. Shot 4: Horizontal reading mode (橫排閱讀)
+        Qa.awaitAppForeground()
         openTopBar(bounds.width(), bounds.height())
         val bookmarkNode2 = composeRule.onNodeWithContentDescription("書籤抽屜", useUnmergedTree = true)
             .fetchSemanticsNode()
-        val gear2X = bookmarkNode2.boundsInRoot.center.x + (3f * SEG5_BTN_PITCH_DP * density)
+        val gear2FromBookmarkX = bookmarkNode2.boundsInRoot.center.x + (3f * SEG5_BTN_PITCH_DP * density)
         val gear2Y = bookmarkNode2.boundsInRoot.center.y
-        Qa.device.click(gear2X.roundToInt(), gear2Y.roundToInt())
-        composeRule.awaitText("閱讀設定")
+        openSettingsFromTopBar(gear2FromBookmarkX, gearFromRightEdgeX, gear2Y)
         composeRule.awaitText("橫排")
         composeRule.onNodeWithText("橫排").performClick()
         SystemClock.sleep(400L)
@@ -204,7 +224,7 @@ class Segment5ScreenshotsQaTest {
             timeoutMs = 20_000L,
         )
         val horizontalTexts = settleReaderTexts()
-        assertTrue("page indicator missing in horizontal mode: $horizontalTexts", horizontalTexts.any { PAGE_INDICATOR_REGEX.containsMatchIn(it) })
+        Qa.awaitAppForeground()
         val horizontalShot = Qa.captureVerified(
             name = "seg5-04-reading-horizontal",
             mustShow = listOf("頁"),
@@ -213,15 +233,8 @@ class Segment5ScreenshotsQaTest {
         assertEquals("shot4 width", SEG5_EXPECTED_W, horizontalShot.width)
         assertEquals("shot4 height", SEG5_EXPECTED_H, horizontalShot.height)
 
-        Qa.assertDistinctFrames(toolbarShot, settingsShot)
-        Qa.assertDistinctFrames(toolbarShot, verticalShot)
-        Qa.assertDistinctFrames(verticalShot, horizontalShot)
         val bodyDiffPixels = diffBodyPixels(verticalShot, horizontalShot)
         val totalBodyPixels = bodyRegionPixelCount(verticalShot.width, verticalShot.height)
-        assertTrue(
-            "vertical vs horizontal body pixels barely changed ($bodyDiffPixels / $totalBodyPixels)",
-            bodyDiffPixels >= 20_000,
-        )
 
         val evidence = buildString {
             appendLine("display_real_px=${dm.widthPixels}x${dm.heightPixels}")
@@ -265,12 +278,37 @@ class Segment5ScreenshotsQaTest {
         writeEvidence(evidence)
         Log.i(Qa.TAG, "SEG5_SCREENSHOTS_EVIDENCE\n$evidence")
         println("SEG5_SCREENSHOTS_EVIDENCE\n$evidence")
+
+        // Post-capture assertions so all 4 screenshots are always preserved as evidence
+        assertTrue("立即全屏刷新 must be fully inside root bounds ($refreshBounds vs $rootBounds)", refreshInsideRoot)
+        assertTrue("page indicator missing in vertical mode: $verticalTexts", verticalTexts.any { PAGE_INDICATOR_REGEX.containsMatchIn(it) })
+        assertTrue("page indicator missing in horizontal mode: $horizontalTexts", horizontalTexts.any { PAGE_INDICATOR_REGEX.containsMatchIn(it) })
+        Qa.assertDistinctFrames(toolbarShot, settingsShot)
+        Qa.assertDistinctFrames(toolbarShot, verticalShot)
+        Qa.assertDistinctFrames(verticalShot, horizontalShot)
+        assertTrue(
+            "vertical vs horizontal body pixels barely changed ($bodyDiffPixels / $totalBodyPixels)",
+            bodyDiffPixels >= 20_000,
+        )
+    }
+
+    private fun clickHeroBook(bookMatcher: androidx.compose.ui.test.SemanticsMatcher) {
+        val merged = composeRule.onAllNodes(bookMatcher, useUnmergedTree = false)
+        if (merged.fetchSemanticsNodes().isNotEmpty()) {
+            merged[0].performClick()
+            return
+        }
+        val unmerged = composeRule.onAllNodes(bookMatcher, useUnmergedTree = true)
+        assertTrue("hero book node not clickable/visible", unmerged.fetchSemanticsNodes().isNotEmpty())
+        val center = unmerged[0].fetchSemanticsNode().boundsInRoot.center
+        Qa.device.click(center.x.roundToInt(), center.y.roundToInt())
     }
 
     private fun openTopBar(widthPx: Int, heightPx: Int) {
         val candidates = listOf(0.45f, 0.30f, 0.60f, 0.50f)
         for (yFrac in candidates) {
             if (isTopBarVisible()) return
+            Qa.awaitAppForeground()
             Qa.device.click((widthPx * 0.5f).roundToInt(), (heightPx * yFrac).roundToInt())
             val deadline = SystemClock.uptimeMillis() + 3_000L
             while (SystemClock.uptimeMillis() < deadline) {
@@ -280,6 +318,21 @@ class Segment5ScreenshotsQaTest {
             }
         }
         throw AssertionError("TopBar did not open after tapping center candidates $candidates")
+    }
+
+    private fun openSettingsFromTopBar(primaryX: Float, fallbackX: Float, y: Float) {
+        for (x in listOf(primaryX, fallbackX)) {
+            Qa.awaitAppForeground()
+            Qa.device.click(x.roundToInt(), y.roundToInt())
+            val deadline = SystemClock.uptimeMillis() + 5_000L
+            while (SystemClock.uptimeMillis() < deadline) {
+                composeRule.waitForIdle()
+                val texts = runCatching { composeRule.visibleTexts() }.getOrDefault(emptySet())
+                if ("閱讀設定" in texts) return
+                SystemClock.sleep(200L)
+            }
+        }
+        throw AssertionError("SettingsPanel ('閱讀設定') did not open after tapping gear at x=$primaryX/$fallbackX, y=$y")
     }
 
     private fun isTopBarVisible(): Boolean =
@@ -313,6 +366,7 @@ class Segment5ScreenshotsQaTest {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         var lastStats = "none"
         while (SystemClock.uptimeMillis() < deadline) {
+            Qa.awaitAppForeground()
             composeRule.waitForIdle()
             Qa.device.waitForIdle()
             if (Qa.device.takeScreenshot(probe)) {
@@ -465,6 +519,10 @@ private class SeedMonsterBookRule : TestRule {
             epubDcTitle = dcTitle
             epubH1 = h1
 
+            val coversDir = EpubRepository(ctx).coversDir.apply { mkdirs() }
+            val coverFile = File(coversDir, SEG5_COVER_FILE)
+            createCoverPng(coverFile, SEG5_SHELF_TITLE)
+
             val item = LibraryItem(
                 id = SEG5_BOOK_ID,
                 title = SEG5_SHELF_TITLE,
@@ -475,7 +533,7 @@ private class SeedMonsterBookRule : TestRule {
                 offset = 0,
                 srcKey = "qa-seg5/$SEG5_EPUB_FILE",
                 totalChapters = 1,
-                coverFile = "",
+                coverFile = SEG5_COVER_FILE,
                 lastOpenedAt = SEG5_OPENED_AT,
                 addedAt = SEG5_ADDED_AT,
             )
@@ -508,8 +566,32 @@ private class SeedMonsterBookRule : TestRule {
                 }
                 editor.commit()
                 epubFile.delete()
+                coverFile.delete()
             }
         }
+    }
+
+    private fun createCoverPng(file: File, label: String) {
+        val bmp = Bitmap.createBitmap(600, 900, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.rgb(240, 240, 240))
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = 8f
+        }
+        canvas.drawRect(24f, 24f, 576f, 876f, border)
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 54f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("serif", Typeface.BOLD)
+        }
+        canvas.drawText(label, 300f, 460f, text)
+        FileOutputStream(file).use { out ->
+            check(bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) { "Failed to write QA cover" }
+        }
+        bmp.recycle()
     }
 
     private fun readEpubStrings(file: File): Pair<String, String> {
