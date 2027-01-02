@@ -52,6 +52,11 @@ jobs:
           set -u
           OUT="${GITHUB_WORKSPACE}/repro-evidence"
           mkdir -p "$OUT/screenshots" "$OUT/failures"
+          ANR_LOG="$OUT/anr-watcher.log"
+          : > "$ANR_LOG"
+          log_anr() {
+            printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$ANR_LOG"
+          }
 
           echo "head_sha=${GITHUB_SHA}" > "$OUT/meta.txt"
           echo "run_id=${GITHUB_RUN_ID}" >> "$OUT/meta.txt"
@@ -62,11 +67,259 @@ jobs:
 
           echo "Waiting for emulator boot..."
           timeout 120 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          timeout 60 sh -c 'until [ "$(adb shell getprop dev.bootcomplete | tr -d "\r")" = 1 ]; do sleep 2; done' || true
+
+          # Record and configure animation / background-ANR settings before launcher resize
+          ORIG_WIN_ANIM=$(adb shell settings get global window_animation_scale | tr -d '\r')
+          ORIG_TRANS_ANIM=$(adb shell settings get global transition_animation_scale | tr -d '\r')
+          ORIG_ANIM_DUR=$(adb shell settings get global animator_duration_scale | tr -d '\r')
+          ORIG_ANR_BG=$(adb shell settings get secure anr_show_background | tr -d '\r')
+          log_anr "PRE_SETTINGS window_animation_scale=${ORIG_WIN_ANIM} transition_animation_scale=${ORIG_TRANS_ANIM} animator_duration_scale=${ORIG_ANIM_DUR} anr_show_background=${ORIG_ANR_BG}"
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+          adb shell settings put secure anr_show_background 0 || true
+          log_anr "APPLIED_SETTINGS window_animation_scale=0 transition_animation_scale=0 animator_duration_scale=0 anr_show_background=0"
+          log_anr "VERIFY_ANR_BG=$(adb shell settings get secure anr_show_background | tr -d '\r')"
 
           adb shell wm size 1860x2480
           adb shell wm density 300
           adb shell input keyevent 82
-          sleep 2
+          adb shell wm dismiss-keyguard || true
+          adb shell input keyevent KEYCODE_HOME || true
+          log_anr "PRE_RESIZE applied 1860x2480 density=300 and sent KEYCODE_HOME"
+
+          # Write Python ANR helper (pre-run uses uiautomator dump safely; live watcher never calls uiautomator)
+          cat > /tmp/seg2b-anr-watcher.py <<'PYEOF'
+          import os, re, subprocess, sys, time, xml.etree.ElementTree as ET
+          from datetime import datetime, timezone
+
+          LOG_PATH = sys.argv[1]
+          MODE = sys.argv[2]  # "pre" or "watch"
+          STOP_FILE = sys.argv[3] if len(sys.argv) > 3 else ""
+
+          ALLOWED_RE = re.compile(
+              r"Application Not Responding:\s*(com\.google\.android\.apps\.nexuslauncher|com\.android\.systemui|android|system)\b"
+          )
+          FORBIDDEN_RE = re.compile(
+              r"com\.example\.einkreader|阿酷書房|EinkReader", re.IGNORECASE
+          )
+          ANY_ANR_RE = re.compile(r"Application Not Responding:\s*([^\s\}]+)")
+          FRAME_RE = re.compile(r"frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+          BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+
+          counts = {}
+
+          def ts():
+              return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+          def log(msg):
+              line = f"[{ts()}] [{MODE}] {msg}"
+              print(line, flush=True)
+              with open(LOG_PATH, "a", encoding="utf-8") as f:
+                  f.write(line + "\n")
+
+          def adb(*args, timeout=10):
+              try:
+                  r = subprocess.run(
+                      ["adb", *args],
+                      capture_output=True, text=True, timeout=timeout, errors="replace"
+                  )
+                  return r.stdout
+              except Exception as e:
+                  return f"__ADB_ERR__:{e}"
+
+          def parse_window_state():
+              out = adb("shell", "dumpsys", "window", "windows", timeout=12)
+              focus_lines = []
+              anr_blocks = []
+              lines = out.splitlines()
+              cur_header = None
+              cur_lines = []
+              for ln in lines:
+                  if "mCurrentFocus=" in ln or "mFocusedWindow=" in ln:
+                      focus_lines.append(ln.strip())
+                  if ln.lstrip().startswith("Window #") and "Window{" in ln:
+                      if cur_header and "Application Not Responding:" in cur_header:
+                          anr_blocks.append((cur_header, cur_lines))
+                      cur_header = ln.strip()
+                      cur_lines = []
+                  elif cur_header is not None:
+                      cur_lines.append(ln)
+              if cur_header and "Application Not Responding:" in cur_header:
+                  anr_blocks.append((cur_header, cur_lines))
+              return out, focus_lines, anr_blocks
+
+          def parse_anr_frame(block_lines):
+              for ln in block_lines:
+                  if "Frames:" in ln or "mFrame=" in ln or "frame=" in ln:
+                      m = FRAME_RE.search(ln)
+                      if m:
+                          l, t, r, b = map(int, m.groups())
+                          if (r - l) >= 400 and (b - t) >= 150:
+                              return (l, t, r, b)
+              return None
+
+          def tap_pre_via_ui_xml(pkg, want_close):
+              adb("shell", "uiautomator", "dump", "/data/local/tmp/anr-pre.xml", timeout=15)
+              xml_text = adb("shell", "cat", "/data/local/tmp/anr-pre.xml", timeout=10)
+              adb("shell", "rm", "-f", "/data/local/tmp/anr-pre.xml", timeout=5)
+              if not xml_text.strip().startswith("<"):
+                  log(f"PRE_UI_XML unavailable for {pkg}: {xml_text[:120]!r}")
+                  return None
+              if FORBIDDEN_RE.search(xml_text):
+                  log(f"SKIPPED_TARGET_APP xml contained target app text; pkg={pkg}")
+                  return "SKIPPED"
+              try:
+                  root = ET.fromstring(xml_text)
+              except Exception as e:
+                  log(f"PRE_UI_XML parse error: {e}")
+                  return None
+              texts = []
+              close_pt = None
+              wait_pt = None
+              for node in root.iter("node"):
+                  t = (node.attrib.get("text") or "").strip()
+                  if t:
+                      texts.append(t)
+                  b = node.attrib.get("bounds") or ""
+                  bm = BOUNDS_RE.match(b)
+                  if not bm:
+                      continue
+                  l, top, r, bot = map(int, bm.groups())
+                  cx, cy = (l + r) // 2, (top + bot) // 2
+                  tl = t.lower()
+                  if tl == "close app":
+                      close_pt = (cx, cy, b)
+                  elif tl == "wait":
+                      wait_pt = (cx, cy, b)
+              log(f"PRE_UI_XML texts={texts}")
+              if not any(("isn't responding" in t.lower()) or ("not responding" in t.lower()) or ("launcher" in t.lower()) or ("system ui" in t.lower()) for t in texts):
+                  log(f"SKIPPED_UNEXPECTED_DIALOG texts={texts}")
+                  return "SKIPPED"
+              target = close_pt if (want_close and close_pt) else wait_pt
+              action = "Close app" if (want_close and close_pt) else "Wait"
+              if not target and close_pt:
+                  target = close_pt
+                  action = "Close app"
+              if not target:
+                  return None
+              adb("shell", "input", "tap", str(target[0]), str(target[1]), timeout=10)
+              log(f"DISMISSED pkg={pkg} via=uiautomator_xml button={action!r} tap=({target[0]},{target[1]}) bounds={target[2]}")
+              return action
+
+          def handle_anr(pkg, header, block_lines, allow_xml):
+              joined = header + "\n" + "\n".join(block_lines[:20])
+              if FORBIDDEN_RE.search(joined):
+                  log(f"SKIPPED_TARGET_APP anr_pkg={pkg} header={header!r}")
+                  return
+              m_allow = ALLOWED_RE.search(header)
+              if not m_allow:
+                  log(f"SKIPPED_NON_ALLOWLISTED anr_pkg={pkg} header={header!r}")
+                  return
+              matched_pkg = m_allow.group(1)
+              counts[matched_pkg] = counts.get(matched_pkg, 0) + 1
+              n = counts[matched_pkg]
+              # For launcher / systemui, use Wait on 1st occurrence and Close app on repeat to cleanly restart it.
+              # For android / system, always use Wait.
+              want_close = (n >= 2) and (matched_pkg in ("com.google.android.apps.nexuslauncher", "com.android.systemui"))
+              frame = parse_anr_frame(block_lines)
+              log(f"DETECTED pkg={matched_pkg} count={n} want_close={want_close} frame={frame} header={header}")
+              if allow_xml:
+                  res = tap_pre_via_ui_xml(matched_pkg, want_close)
+                  if res is not None:
+                      return
+              # Coordinate fallback verified on 1860x2480 Pixel Launcher ANR dialog
+              if frame:
+                  l, t, r, b = frame
+                  cx = (l + r) // 2
+                  cy = int(t + (0.513 if want_close else 0.802) * (b - t))
+                  src = f"frame_ratio({frame})"
+              else:
+                  cx = 929
+                  cy = 1209 if want_close else 1298
+                  src = "verified_1860x2480_default"
+              # Re-verify focus right before tapping so we never tap a freshly-appeared target app dialog
+              _, cur_focus, _ = parse_window_state()
+              focus_joined = " | ".join(cur_focus)
+              if FORBIDDEN_RE.search(focus_joined):
+                  log(f"ABORTED_TAP_TARGET_FOCUS pkg={matched_pkg} focus={focus_joined}")
+                  return
+              if not ALLOWED_RE.search(focus_joined):
+                  log(f"ABORTED_TAP_FOCUS_CHANGED pkg={matched_pkg} focus={focus_joined}")
+                  return
+              btn = "Close app" if want_close else "Wait"
+              adb("shell", "input", "tap", str(cx), str(cy), timeout=10)
+              log(f"DISMISSED pkg={matched_pkg} count={n} via={src} button={btn!r} tap=({cx},{cy}) focus_before={focus_joined}")
+
+          def main():
+              if MODE == "pre":
+                  log("Starting pre-run launcher stabilization (up to 60s, requiring 3 consecutive clean polls)")
+                  clean_streak = 0
+                  last_focus = None
+                  deadline = time.time() + 60
+                  while time.time() < deadline:
+                      _, focus_lines, anr_blocks = parse_window_state()
+                      focus_str = " | ".join(focus_lines)
+                      if focus_str != last_focus:
+                          log(f"FOCUS {focus_str}")
+                          last_focus = focus_str
+                      found_any_anr = False
+                      for header, bl in anr_blocks:
+                          found_any_anr = True
+                          am = ANY_ANR_RE.search(header)
+                          pkg = am.group(1) if am else "unknown"
+                          handle_anr(pkg, header, bl, allow_xml=True)
+                      if not found_any_anr:
+                          # Also check focus lines in case window header format differed
+                          if "Application Not Responding:" in focus_str:
+                              am = ANY_ANR_RE.search(focus_str)
+                              pkg = am.group(1) if am else "unknown"
+                              handle_anr(pkg, focus_str, [], allow_xml=True)
+                              clean_streak = 0
+                          else:
+                              clean_streak += 1
+                              if clean_streak >= 3:
+                                  log(f"STABLE clean_streak={clean_streak} focus={focus_str}")
+                                  break
+                      else:
+                          clean_streak = 0
+                          time.sleep(2)
+                          continue
+                      time.sleep(2)
+                  else:
+                      log(f"PRE_STABILIZE_TIMEOUT counts={counts}")
+                  log(f"PRE_DONE total_dismiss_counts={counts}")
+                  return
+
+              # Live watch mode during am instrument (NO uiautomator dump!)
+              log("Watcher started (poll=1.5s, allowlist=nexuslauncher|systemui|android|system, never_uiautomator=true)")
+              last_focus = None
+              while not (STOP_FILE and os.path.exists(STOP_FILE)):
+                  _, focus_lines, anr_blocks = parse_window_state()
+                  focus_str = " | ".join(focus_lines)
+                  if focus_str and focus_str != last_focus:
+                      log(f"FOCUS {focus_str}")
+                      last_focus = focus_str
+                  handled = False
+                  for header, bl in anr_blocks:
+                      am = ANY_ANR_RE.search(header)
+                      pkg = am.group(1) if am else "unknown"
+                      handle_anr(pkg, header, bl, allow_xml=False)
+                      handled = True
+                  if (not handled) and ("Application Not Responding:" in focus_str):
+                      am = ANY_ANR_RE.search(focus_str)
+                      pkg = am.group(1) if am else "unknown"
+                      handle_anr(pkg, focus_str, [], allow_xml=False)
+                  time.sleep(1.5)
+              log(f"Watcher stopped total_counts={counts}")
+
+          if __name__ == "__main__":
+              main()
+          PYEOF
+
+          python3 /tmp/seg2b-anr-watcher.py "$ANR_LOG" pre
+          sleep 5
 
           {
             echo "=== PRE-RUN wm size ==="
@@ -118,9 +371,17 @@ jobs:
           adb shell chmod 755 /data/local/tmp/run-repro-device.sh
 
           if [ "$INSTALL_EXIT" -eq 0 ]; then
+            STOP_WATCH="/tmp/stop-anr-watcher"
+            rm -f "$STOP_WATCH"
+            python3 /tmp/seg2b-anr-watcher.py "$ANR_LOG" watch "$STOP_WATCH" >> "$OUT/anr-watcher-stdout.log" 2>&1 &
+            WATCHER_PID=$!
+            log_anr "LAUNCHED_WATCHER pid=$WATCHER_PID"
             echo "Running DirectionSwitchReproQaTest..."
             adb shell sh /data/local/tmp/run-repro-device.sh > "$OUT/instrument-output.txt" 2>&1
             INST_EXIT=$?
+            touch "$STOP_WATCH"
+            wait "$WATCHER_PID" || true
+            log_anr "JOINED_WATCHER pid=$WATCHER_PID inst_exit=$INST_EXIT"
           else
             echo "SKIPPED instrumentation because APK install failed (exit=$INSTALL_EXIT)" > "$OUT/instrument-output.txt"
             INST_EXIT=$INSTALL_EXIT
@@ -135,6 +396,8 @@ jobs:
             adb shell wm density
             echo "=== POST-RUN dumpsys window displays ==="
             adb shell dumpsys window displays
+            echo "=== POST-RUN dumpsys window windows (focus/ANR) ==="
+            adb shell dumpsys window windows | grep -E "mCurrentFocus|mFocusedWindow|Application Not Responding" || true
           } >> "$OUT/display-info.txt" 2>&1
 
           adb logcat -d -s DirectionRepro:I > "$OUT/direction-repro-logcat.txt" 2>&1 || true
@@ -169,7 +432,6 @@ jobs:
           # Always return 0 here so the emulator step finishes cleanly and upload-artifact runs.
           exit 0
           EOF
-          sed -i 's/^          //' /tmp/seg2b-repro.sh
           chmod +x /tmp/seg2b-repro.sh
           bash -n /tmp/seg2b-repro.sh
           head -n 20 /tmp/seg2b-repro.sh
